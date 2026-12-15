@@ -4,7 +4,7 @@ import { extractSubjectCodeFromText, isLikelySubjectCode } from '../../utils/sub
 import { getApi } from './state'
 import { waitForElement } from './helpers'
 import { PLANNER_TIMING } from './planner-policy'
-import { normalizeText } from '../../utils/text'
+import { normalizeText, readSpacedText } from '../../utils/text'
 
 const SCHEDULABLE_SUBJECTS_ENDPOINT = 'SubjectApplication/SchedulableSubjects'
 const AUTO_SEARCH_TIMEOUT_MS = 20_000
@@ -216,11 +216,11 @@ function describeRequestResult(result: RequestCompletionResult | null): Record<s
  */
 export function extractSubjectCode(panel: Element): string | null {
   const api = getApi()
-  const headerText =
-    panel.querySelector('mat-expansion-panel-header')?.textContent ??
-    panel.querySelector('.mat-expansion-panel-header')?.textContent ??
-    panel.textContent ??
-    ''
+  const header =
+    panel.querySelector('mat-expansion-panel-header') ??
+    panel.querySelector('.mat-expansion-panel-header') ??
+    panel
+  const headerText = readSpacedText(header)
   const code = extractSubjectCodeFromText(headerText)
   if (!code) {
     api?.logger.info(

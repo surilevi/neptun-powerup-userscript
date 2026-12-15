@@ -241,6 +241,7 @@ async function confirmEnrollment(
   apiUsable: boolean,
   notificationStateBeforeClick: string,
   diagnostics: PlannerDiagnostics,
+  knownToApi: boolean,
 ): Promise<EnrollmentConfirmation> {
   if (apiUsable) {
     await delay(PLANNER_TIMING.apiConfirmationDelayMs)
@@ -254,8 +255,10 @@ async function confirmEnrollment(
       })
 
       // A subject that vanished from the planned list was consumed by the
-      // enrollment; an explicit isRegistered flag is the clearest signal.
-      if (!match) return 'registered'
+      // enrollment — but only if the list held it before the click. A code the
+      // API never knew (a misread header, a portal change) proves nothing, and
+      // reporting it as registered is the one answer that must never be wrong.
+      if (!match) return knownToApi ? 'registered' : 'unknown'
       return match.isRegistered ? 'registered' : 'rejected'
     }
 
@@ -302,6 +305,7 @@ async function enrollSingleSubject(
   apiUsable: boolean,
   diagnostics: PlannerDiagnostics,
   targetIndex: number,
+  knownToApi: boolean,
 ): Promise<SubjectAttemptResult> {
   let lastError = `${target.subjectCode}: enrollment did not complete`
 
@@ -310,7 +314,13 @@ async function enrollSingleSubject(
     if (!liveTarget?.enrollmentButton) {
       // Between retries the button legitimately disappears once enrollment lands.
       if (attempt > 1) {
-        const confirmation = await confirmEnrollment(target.subjectCode, apiUsable, '', diagnostics)
+        const confirmation = await confirmEnrollment(
+          target.subjectCode,
+          apiUsable,
+          '',
+          diagnostics,
+          knownToApi,
+        )
         if (confirmation === 'registered') return { outcome: 'enrolled', error: null }
         return { outcome: 'failed', error: lastError }
       }
@@ -354,6 +364,7 @@ async function enrollSingleSubject(
         apiUsable,
         notificationStateBeforeClick,
         diagnostics,
+        knownToApi,
       )
       if (confirmation === 'registered') return { outcome: 'enrolled', error: null }
       return {
@@ -401,6 +412,7 @@ async function enrollSingleSubject(
       apiUsable,
       notificationStateBeforeClick,
       diagnostics,
+      knownToApi,
     )
     if (confirmation === 'registered') return { outcome: 'enrolled', error: null }
     if (confirmation === 'rejected') {
@@ -441,6 +453,7 @@ async function runPlannerEnrollment(
   })
 
   const apiUsable = snapshot.plannedFromApi !== null
+  const apiCodes = new Set((snapshot.plannedFromApi ?? []).map((subject) => subject.code))
   const registeredCodes = new Set(
     (snapshot.plannedFromApi ?? [])
       .filter((subject: PlannedSubject) => subject.isRegistered)
@@ -547,7 +560,13 @@ async function runPlannerEnrollment(
       `Enrolling ${target.subjectCode}... (${result.attempted}/${eligibleTargets.length})`,
     )
 
-    const attemptResult = await enrollSingleSubject(target, apiUsable, diagnostics, targetIndex)
+    const attemptResult = await enrollSingleSubject(
+      target,
+      apiUsable,
+      diagnostics,
+      targetIndex,
+      apiCodes.has(target.subjectCode),
+    )
     if (attemptResult.error) result.errors.push(attemptResult.error)
 
     if (attemptResult.outcome === 'enrolled') {
