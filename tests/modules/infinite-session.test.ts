@@ -4,38 +4,10 @@ import { createEventBus } from '../../src/core/event-bus'
 import { createLogger } from '../../src/core/logger'
 import { infiniteSessionModule } from '../../src/modules/infinite-session'
 import type { ModuleApi, PageContext } from '../../src/types/modules'
+import { createMockApi as createBaseMockApi } from '../helpers/mock-api'
 
 function createMockApi(bus: ReturnType<typeof createEventBus>): ModuleApi {
-  return {
-    bus,
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: vi.fn(async () => undefined),
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: createLogger('infinite-session'),
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
+  return createBaseMockApi({ bus, logger: createLogger('infinite-session') })
 }
 
 function createFakeJwt(exp: number): string {

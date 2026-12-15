@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  closePlannerIfOpenedByNpu,
+  closePlannerSafely,
   collectPlannerSnapshot,
-  findPlannerSubjectPanel,
   getPlannerSubjectPanels,
   preparePlannerListView,
   readPlannerSubjectTarget,
@@ -49,7 +48,6 @@ describe('Neptun timetable planner DOM adapter', () => {
     expect(preparation.root?.tagName).toBe('NEPTUN-TIMETABLE-PLANNER-LIST-VIEW')
     const root = preparation.root as Element
     expect(getPlannerSubjectPanels(root)).toHaveLength(1)
-    expect(findPlannerSubjectPanel('ABC12DE345', root)).not.toBeNull()
     expect(clickSpy).not.toHaveBeenCalled()
   })
 
@@ -99,7 +97,7 @@ describe('Neptun timetable planner DOM adapter', () => {
     expect(optionClickSpy).toHaveBeenCalledOnce()
     expect(preparation.root).not.toBeNull()
 
-    expect(closePlannerIfOpenedByNpu(preparation)).toBe(true)
+    expect(closePlannerSafely()).toBe(true)
     expect(toggleClickSpy).toHaveBeenCalledTimes(2)
   })
 
@@ -173,6 +171,7 @@ describe('Neptun timetable planner DOM adapter', () => {
   })
 
   it('waits for planner subject panels and course rows to finish rendering', async () => {
+    vi.useFakeTimers()
     document.body.innerHTML = `
       <neptun-timetable-planner>
         <neptun-timetable-planner-list-view></neptun-timetable-planner-list-view>
@@ -206,10 +205,12 @@ describe('Neptun timetable planner DOM adapter', () => {
       )
     }, 750)
 
-    const snapshot = await collectPlannerSnapshot({
+    const snapshotPromise = collectPlannerSnapshot({
       entryPointTimeoutMs: 100,
       contentTimeoutMs: 1_500,
     })
+    await vi.advanceTimersByTimeAsync(2_000)
+    const snapshot = await snapshotPromise
 
     expect(snapshot.contentReady).toBe(true)
     expect(snapshot.subjects).toHaveLength(1)
@@ -229,6 +230,7 @@ describe('Neptun timetable planner DOM adapter', () => {
    * there is no warm second run to save it during a registration rush.
    */
   it('waits for planner selection state to settle after the course rows render', async () => {
+    vi.useFakeTimers()
     document.body.innerHTML = `
       <neptun-timetable-planner>
         <neptun-timetable-planner-list-view>
@@ -254,10 +256,12 @@ describe('Neptun timetable planner DOM adapter', () => {
       row?.querySelector('input')?.setAttribute('checked', '')
     }, 1_500)
 
-    const snapshot = await collectPlannerSnapshot({
+    const snapshotPromise = collectPlannerSnapshot({
       entryPointTimeoutMs: 100,
       contentTimeoutMs: 6_000,
     })
+    await vi.advanceTimersByTimeAsync(4_000)
+    const snapshot = await snapshotPromise
 
     expect(snapshot.contentReady).toBe(true)
     expect(snapshot.subjects).toHaveLength(1)
@@ -270,14 +274,17 @@ describe('Neptun timetable planner DOM adapter', () => {
   })
 
   it('does not report an empty planner while its list content is still unresolved', async () => {
+    vi.useFakeTimers()
     document.body.innerHTML = `
       <neptun-timetable-planner-list-view></neptun-timetable-planner-list-view>
     `
 
-    const snapshot = await collectPlannerSnapshot({
+    const snapshotPromise = collectPlannerSnapshot({
       entryPointTimeoutMs: 20,
       contentTimeoutMs: 100,
     })
+    await vi.advanceTimersByTimeAsync(500)
+    const snapshot = await snapshotPromise
 
     expect(snapshot.contentReady).toBe(false)
     expect(snapshot.listedSubjects).toBe(0)
@@ -285,6 +292,7 @@ describe('Neptun timetable planner DOM adapter', () => {
   })
 
   it('reads a far-back planned course without touching the paginated main list', async () => {
+    vi.useFakeTimers()
     const mainPanels = Array.from(
       { length: 50 },
       (_, index) =>
@@ -314,7 +322,9 @@ describe('Neptun timetable planner DOM adapter', () => {
     document.querySelector('.load-more')?.addEventListener('click', loadMoreClickSpy)
     document.querySelector('input[type="checkbox"]')?.addEventListener('click', checkboxClickSpy)
 
-    const snapshot = await collectPlannerSnapshot()
+    const snapshotPromise = collectPlannerSnapshot()
+    await vi.advanceTimersByTimeAsync(2_000)
+    const snapshot = await snapshotPromise
 
     expect(snapshot.subjects).toHaveLength(1)
     expect(snapshot.subjects[0]).toMatchObject({

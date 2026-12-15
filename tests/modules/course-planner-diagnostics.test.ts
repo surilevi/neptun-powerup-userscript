@@ -5,6 +5,7 @@ import { collectPlannerSnapshot } from '../../src/modules/course-store/planner'
 
 describe('planner diagnostics', () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
@@ -43,6 +44,7 @@ describe('planner diagnostics', () => {
   })
 
   it('uses one run id across planner phases without logging course identifiers', async () => {
+    vi.useFakeTimers()
     const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
     document.body.innerHTML = `
       <neptun-timetable-planner-list-view>
@@ -58,10 +60,12 @@ describe('planner diagnostics', () => {
       </neptun-timetable-planner-list-view>
     `
 
-    const snapshot = await collectPlannerSnapshot({
+    const snapshotPromise = collectPlannerSnapshot({
       entryPointTimeoutMs: 100,
       contentTimeoutMs: 1_000,
     })
+    await vi.advanceTimersByTimeAsync(2_000)
+    const snapshot = await snapshotPromise
     const logLines = consoleSpy.mock.calls
       .map((call) => String(call[0]))
       .filter((line) => line.includes('[NPU:planner]'))
@@ -79,6 +83,7 @@ describe('planner diagnostics', () => {
    * so it has to scale with that budget instead of staying a flat number.
    */
   it('scales the empty-selection grace with the readiness budget', async () => {
+    vi.useFakeTimers()
     const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
 
     const renderPlanner = () => {
@@ -105,12 +110,16 @@ describe('planner diagnostics', () => {
     }
 
     renderPlanner()
-    await collectPlannerSnapshot({ entryPointTimeoutMs: 100, contentTimeoutMs: 30_000 })
+    const p1 = collectPlannerSnapshot({ entryPointTimeoutMs: 100, contentTimeoutMs: 30_000 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await p1
     const interactiveGrace = graceFromLastRun()
 
     consoleSpy.mockClear()
     renderPlanner()
-    await collectPlannerSnapshot({ entryPointTimeoutMs: 100, contentTimeoutMs: 60_000 })
+    const p2 = collectPlannerSnapshot({ entryPointTimeoutMs: 100, contentTimeoutMs: 60_000 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await p2
     const rushGrace = graceFromLastRun()
 
     expect(interactiveGrace).toBe(3_000)

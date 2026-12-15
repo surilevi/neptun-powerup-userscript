@@ -7,58 +7,20 @@ import {
   previewSavedCourses,
 } from '../../src/modules/course-store/preview'
 import { setApi } from '../../src/modules/course-store/state'
+import { createMockApi as createBaseMockApi } from '../helpers/mock-api'
 
 type CourseSelections = Record<string, string[]>
 
 function createMockApi(): ModuleApi {
-  return {
-    bus: {
-      emit: vi.fn(),
-      on: vi.fn(() => () => {}),
-      off: vi.fn(),
-    },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: async <T>(key: string): Promise<T | undefined> => {
-        const value =
-          key === 'courseSelections'
-            ? {
-                ABC12DE345: ['NE1', 'NF1'],
-                BMEVIAUAC00: ['A1'],
-                MISSING12: ['G1'],
-              }
-            : undefined
-        return value as T | undefined
+  return createBaseMockApi({
+    domainStorage: {
+      courseSelections: {
+        ABC12DE345: ['NE1', 'NF1'],
+        BMEVIAUAC00: ['A1'],
+        MISSING12: ['G1'],
       },
-      setForDomain: vi.fn(async () => {}),
     },
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
+  })
 }
 
 function setStoredCourses(api: ModuleApi, selections: CourseSelections): void {

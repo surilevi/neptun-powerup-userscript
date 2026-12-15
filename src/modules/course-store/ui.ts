@@ -6,12 +6,50 @@ import { loadAndEnroll, quickEnrollAll } from './enroll'
 import { enrollPlannedCourses } from './planner-enroll'
 import { clearCoursePreview, previewPlannedCourses, previewSavedCourses } from './preview'
 import { isDebugEnabled } from '../../utils/debug'
+import { button, card, disclosure, el, footnote, row } from '../../ui/dom'
 
-const COURSE_UI_BUILD = '3.4.0 planner-first'
+function logged(label: string, action: () => Promise<unknown>): () => void {
+  return () => {
+    action().catch((err) => getApi()?.logger.error(`${label} failed:`, err))
+  }
+}
+
+function guardedEnroll(label: string, action: () => Promise<unknown>): () => void {
+  const run = logged(label, action)
+  return () => {
+    if (!getIsEnrolling()) run()
+  }
+}
+
+function renderSavedSelections(selections: Record<string, string[]>): HTMLElement {
+  return el(
+    'div',
+    { class: 'npu-card' },
+    Object.entries(selections).map(([subject, courses]) => {
+      const remove = el('button', {
+        class: 'npu-remove',
+        text: '\u2212',
+        title: `Remove saved courses for ${subject}`,
+      })
+      remove.type = 'button'
+      remove.addEventListener(
+        'click',
+        logged('remove subject', () => removeSingleSubject(subject).then(() => renderModuleUI())),
+      )
+      return row(
+        el('span', { class: 'npu-row-title' }, [
+          el('div', { class: 'npu-text-strong', text: subject }),
+          el('div', { class: 'npu-footnote', text: courses.join(', ') }),
+        ]),
+        remove,
+      )
+    }),
+  )
+}
 
 /**
  * Build and set the module content for the unified status panel.
- * Shows save/load/enroll/clear buttons and saved selection details.
+ * The timetable planner is the primary workflow; local saves are the fallback.
  */
 export async function renderModuleUI(): Promise<void> {
   const api = getApi()
@@ -19,199 +57,116 @@ export async function renderModuleUI(): Promise<void> {
 
   clearCoursePreview()
 
-  const container = document.createElement('div')
-  const debugEnabled = isDebugEnabled()
-
-  const titleDiv = document.createElement('div')
-  titleDiv.style.cssText = 'font-weight: bold; margin-bottom: 8px; color: #5c9eff; font-size: 13px;'
-  titleDiv.textContent = 'Course Store'
-  container.appendChild(titleDiv)
-
-  if (debugEnabled) {
-    const buildDiv = document.createElement('div')
-    buildDiv.style.cssText =
-      'margin-top: -4px; margin-bottom: 6px; font-size: 10px; color: #6a7a8a;'
-    buildDiv.textContent = `Build: ${COURSE_UI_BUILD}`
-    container.appendChild(buildDiv)
-  }
-
   const selections = await loadSelections()
-  const hasStored = Object.keys(selections).length > 0
-  const storedSubjectCount = Object.keys(selections).length
-  const storedCourseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0)
+  const subjectCount = Object.keys(selections).length
+  const courseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0)
+  const hasStored = subjectCount > 0
 
-  const btnStyle = `
-    padding: 5px 11px;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 11px;
-    font-weight: 500;
-  `
+  const planner = card(
+    [
+      el('div', { class: 'npu-text-strong', text: 'Timetable planner' }),
+      el('div', { class: 'npu-inline' }, [
+        button('Preview Planner', {
+          small: true,
+          title:
+            'Open Neptun timetable planner list view and highlight its exact planned courses without changing selections or enrolling',
+          onClick: logged('planner preview', () => previewPlannedCourses()),
+        }),
+        button('Enroll Planner', {
+          variant: 'filled',
+          small: true,
+          title:
+            'Immediately revalidate the exact timetable-planner courses, then click every valid visible enrollment button sequentially',
+          onClick: guardedEnroll('planner enrollment', () => enrollPlannedCourses()),
+        }),
+        button('Clear Preview', {
+          variant: 'plain',
+          small: true,
+          onClick: () => {
+            clearCoursePreview()
+            api.statusPanel.addMessage('info', 'Course preview cleared.')
+          },
+        }),
+      ]),
+      footnote(
+        'Put exact courses in Neptun’s timetable planner, then Preview Planner. Enroll Planner starts immediately, never changes planner or course selections, and continues through every still-valid subject. Disable Neptun’s own registration popup first. Privacy-safe diagnostics are always logged under [NPU:planner].',
+      ),
+    ],
+    { padded: true, class: 'npu-stack' },
+  )
 
-  // Button container
-  const btnContainer = document.createElement('div')
-  btnContainer.style.cssText = 'display: flex; flex-wrap: wrap; gap: 5px;'
-
-  const plannerPreviewBtn = document.createElement('button')
-  plannerPreviewBtn.style.cssText = `${btnStyle} background: #37474f; color: white;`
-  plannerPreviewBtn.textContent = 'Preview Planner'
-  plannerPreviewBtn.title =
-    'Open Neptun timetable planner list view and highlight its exact planned courses without changing selections or enrolling'
-  plannerPreviewBtn.addEventListener('click', () => {
-    previewPlannedCourses().catch((err) => api?.logger.error('planner preview failed:', err))
-  })
-  btnContainer.appendChild(plannerPreviewBtn)
-
-  const plannerEnrollBtn = document.createElement('button')
-  plannerEnrollBtn.style.cssText = `${btnStyle} background: #d84315; color: white; font-weight: bold;`
-  plannerEnrollBtn.textContent = 'Enroll Planner'
-  plannerEnrollBtn.title =
-    'Immediately revalidate the exact timetable-planner courses, then click every valid visible enrollment button sequentially'
-  plannerEnrollBtn.addEventListener('click', () => {
-    if (getIsEnrolling()) return
-    enrollPlannedCourses().catch((err) => api?.logger.error('planner enrollment failed:', err))
-  })
-  btnContainer.appendChild(plannerEnrollBtn)
-
-  const clearPreviewBtn = document.createElement('button')
-  clearPreviewBtn.style.cssText = `${btnStyle} background: #455a64; color: white;`
-  clearPreviewBtn.textContent = 'Clear Preview'
-  clearPreviewBtn.addEventListener('click', () => {
-    clearCoursePreview()
-    api.statusPanel.addMessage('info', 'Course preview cleared.')
-  })
-  btnContainer.appendChild(clearPreviewBtn)
-
-  // Local saved-selection fallback.
-  const saveBtn = document.createElement('button')
-  saveBtn.style.cssText = `${btnStyle} background: #1565c0; color: white;`
-  saveBtn.textContent = 'Save Local'
-  saveBtn.title = 'Save selections from the currently loaded subject list as a local fallback'
-  saveBtn.addEventListener('click', () => {
-    saveCurrentSelections().catch((err) => api?.logger.error('save selections failed:', err))
-  })
-  btnContainer.appendChild(saveBtn)
+  const localActions = el('div', { class: 'npu-inline' }, [
+    button('Save Local', {
+      small: true,
+      title: 'Save selections from the currently loaded subject list as a local fallback',
+      onClick: logged('save selections', () => saveCurrentSelections()),
+    }),
+  ])
 
   if (hasStored) {
-    const count = Object.keys(selections).length
-    const courseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0)
-
-    // Saved details — toggle view
-    const toggleBtn = document.createElement('button')
-    toggleBtn.style.cssText = `${btnStyle} background: #37474f; color: white; margin-bottom: 4px;`
-    toggleBtn.textContent = `Saved (${count} subjects, ${courseCount} courses)`
-
-    const detailDiv = document.createElement('div')
-    detailDiv.style.cssText =
-      'display: none; margin: 4px 0 6px; padding: 5px 7px; background: #0f2040; border-radius: 4px; font-size: 10px; color: #8baae0; max-height: 120px; overflow-y: auto; width: 100%;'
-
-    for (const [subj, courses] of Object.entries(selections)) {
-      const row = document.createElement('div')
-      row.style.cssText =
-        'padding: 2px 0; border-bottom: 1px solid #1a2a4a; display: flex; justify-content: space-between; align-items: center;'
-
-      const text = document.createElement('span')
-      text.textContent = `${subj}: ${courses.join(', ')}`
-      row.appendChild(text)
-
-      const removeBtn = document.createElement('button')
-      removeBtn.style.cssText =
-        'margin-left: 6px; padding: 1px 6px; background: #c62828; color: white; border: none; border-radius: 2px; cursor: pointer; font-size: 10px; flex-shrink: 0;'
-      removeBtn.textContent = 'x'
-      removeBtn.title = `Remove saved courses for ${subj}`
-      removeBtn.addEventListener('click', () => {
-        removeSingleSubject(subj)
-          .then(() => renderModuleUI())
-          .catch((err) => api?.logger.error('remove subject failed:', err))
-      })
-      row.appendChild(removeBtn)
-
-      detailDiv.appendChild(row)
-    }
-
-    toggleBtn.addEventListener('click', () => {
-      const isVisible = detailDiv.style.display !== 'none'
-      detailDiv.style.display = isVisible ? 'none' : 'block'
-      toggleBtn.textContent = isVisible
-        ? `Saved (${count} subjects, ${courseCount} courses)`
-        : 'Hide saved'
-    })
-
-    container.appendChild(toggleBtn)
-    container.appendChild(detailDiv)
-
-    // Load button
-    const loadBtn = document.createElement('button')
-    loadBtn.style.cssText = `${btnStyle} background: #2e7d32; color: white;`
-    loadBtn.textContent = 'Load'
-    loadBtn.addEventListener('click', () => {
-      loadStoredSelections().catch((err) => api?.logger.error('load selections failed:', err))
-    })
-    btnContainer.appendChild(loadBtn)
-
-    const previewBtn = document.createElement('button')
-    previewBtn.style.cssText = `${btnStyle} background: #37474f; color: white;`
-    previewBtn.textContent = 'Preview Saved'
-    previewBtn.title =
-      'Expand saved subjects and highlight matches without clicking course or enrollment controls'
-    previewBtn.addEventListener('click', () => {
-      previewSavedCourses().catch((err) => api?.logger.error('course preview failed:', err))
-    })
-    btnContainer.appendChild(previewBtn)
-
-    // Local saved-selection fallback enrollment.
-    const loadEnrollBtn = document.createElement('button')
-    loadEnrollBtn.style.cssText = `${btnStyle} background: #ad451e; color: white;`
-    loadEnrollBtn.textContent = 'Local Load + Enroll'
-    loadEnrollBtn.title =
-      'Fallback: load locally saved courses from the subject list, then enroll each subject'
-    loadEnrollBtn.addEventListener('click', () => {
-      if (getIsEnrolling()) return
-      loadAndEnroll().catch((err) => api?.logger.error('load & enroll failed:', err))
-    })
-    btnContainer.appendChild(loadEnrollBtn)
-
-    // Quick Enroll button (enroll already-selected courses without loading)
-    const enrollBtn = document.createElement('button')
-    enrollBtn.style.cssText = `${btnStyle} background: #e65100; color: white;`
-    enrollBtn.textContent = 'Enroll Selected'
-    enrollBtn.title = 'Enroll subjects with courses already selected'
-    enrollBtn.addEventListener('click', () => {
-      if (getIsEnrolling()) return
-      quickEnrollAll().catch((err) => api?.logger.error('quick enroll failed:', err))
-    })
-    btnContainer.appendChild(enrollBtn)
-
-    // Clear button
-    const clearBtn = document.createElement('button')
-    clearBtn.style.cssText = `${btnStyle} background: #c62828; color: white;`
-    clearBtn.textContent = 'Clear Saved'
-    clearBtn.addEventListener('click', () => {
-      handleClear().catch((err) => api?.logger.error('clear selections failed:', err))
-    })
-    btnContainer.appendChild(clearBtn)
+    localActions.append(
+      button('Load', {
+        small: true,
+        onClick: logged('load selections', () => loadStoredSelections()),
+      }),
+      button('Preview Saved', {
+        small: true,
+        title:
+          'Expand saved subjects and highlight matches without clicking course or enrollment controls',
+        onClick: logged('course preview', () => previewSavedCourses()),
+      }),
+      button('Local Load + Enroll', {
+        variant: 'tinted',
+        small: true,
+        title:
+          'Fallback: load locally saved courses from the subject list, then enroll each subject',
+        onClick: guardedEnroll('load & enroll', () => loadAndEnroll()),
+      }),
+      button('Enroll Selected', {
+        variant: 'tinted',
+        small: true,
+        title: 'Enroll subjects with courses already selected',
+        onClick: guardedEnroll('quick enroll', () => quickEnrollAll()),
+      }),
+      button('Clear Saved', {
+        variant: 'danger',
+        small: true,
+        onClick: logged('clear selections', () => handleClear()),
+      }),
+    )
   }
 
-  container.appendChild(btnContainer)
+  const local = card([
+    disclosure(
+      el('span', { class: 'npu-row-title' }, [
+        el('div', { text: 'Local fallback' }),
+        el('div', {
+          class: 'npu-footnote',
+          text: hasStored
+            ? `${subjectCount} subjects, ${courseCount} courses saved`
+            : 'Local buttons are the fallback when the planner is empty.',
+        }),
+      ]),
+      [
+        el('div', { class: 'npu-stack' }, [
+          hasStored && renderSavedSelections(selections),
+          localActions,
+          hasStored && footnote('Local buttons are the fallback when the planner is empty.'),
+        ]),
+      ],
+      hasStored,
+    ),
+  ])
 
-  const hint = document.createElement('div')
-  hint.style.cssText = 'margin-top: 6px; font-size: 10px; color: #6a7a8a;'
-  hint.textContent =
-    'Primary workflow: put exact courses in Neptun’s timetable planner, then Preview Planner. Enroll Planner starts immediately, never changes planner/course selections, and continues through every still-valid subject. Disable Neptun’s own registration popup first. Privacy-safe diagnostics are always logged under [NPU:planner]. Local buttons are the fallback.'
-  container.appendChild(hint)
-
-  if (debugEnabled) {
-    const diagnosticsDiv = document.createElement('div')
-    diagnosticsDiv.style.cssText = 'margin-top: 4px; font-size: 10px; color: #8baae0;'
-    diagnosticsDiv.textContent = `Stored subjects: ${storedSubjectCount} | Stored courses: ${storedCourseCount}`
-    container.appendChild(diagnosticsDiv)
-
-    const rushHintDiv = document.createElement('div')
-    rushHintDiv.style.cssText = 'margin-top: 4px; font-size: 10px; color: #6a7a8a;'
-    rushHintDiv.textContent = 'Course Rush turns off after a run starts.'
-    container.appendChild(rushHintDiv)
-  }
+  const container = el('div', { class: 'npu-stack' }, [
+    el('div', { class: 'npu-heading', text: 'Course Store' }),
+    planner,
+    local,
+    isDebugEnabled() &&
+      footnote(
+        `Stored subjects: ${subjectCount} | Stored courses: ${courseCount} · Course Rush turns off after a run starts.`,
+      ),
+  ])
 
   api.statusPanel.setModuleContentElement(container)
 }

@@ -1,16 +1,8 @@
-import { KNOWN_ENDPOINTS } from '../types/neptun-api'
 import type { EventBus } from '../core/event-bus'
 
 export function extractPath(url: string): string {
   const parsed = new URL(url)
   return parsed.pathname
-}
-
-const AUTH_PATTERNS = [KNOWN_ENDPOINTS.authenticate, KNOWN_ENDPOINTS.getNewTokens]
-
-export function isAuthEndpoint(url: string): boolean {
-  const path = extractPath(url).toLowerCase()
-  return AUTH_PATTERNS.some((pattern) => path.toLowerCase().endsWith(pattern.toLowerCase()))
 }
 
 /**

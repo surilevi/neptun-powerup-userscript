@@ -3,47 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModuleApi } from '../../src/types/modules'
 import { renderModuleUI } from '../../src/modules/course-store/ui'
 import { setApi } from '../../src/modules/course-store/state'
+import { createMockApi as createBaseMockApi } from '../helpers/mock-api'
 
 function createMockApi(selections?: Record<string, string[]>): ModuleApi {
-  return {
-    bus: {
-      emit: vi.fn(),
-      on: vi.fn(() => () => {}),
-      off: vi.fn(),
-    },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: async <T>(key: string) =>
-        (key === 'courseSelections' ? selections : undefined) as T | undefined,
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
+  return createBaseMockApi({
+    domainStorage: selections ? { courseSelections: selections } : {},
+  })
 }
 
 function renderedContent(api: ModuleApi): HTMLElement {

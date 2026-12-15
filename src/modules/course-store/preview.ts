@@ -7,12 +7,12 @@ import {
   isEnrollButtonText,
 } from './dom'
 import { isElementAvailable } from '../../utils/element-availability'
+import { ensureStyles } from '../../ui/styles'
 import { getApi } from './state'
 import { loadSelections } from './storage'
 import { collectPlannerSnapshot } from './planner'
 import { createPlannerDiagnostics } from './planner-diagnostics'
 
-const PREVIEW_STYLE_ID = 'npu-course-preview-style'
 const PREVIEW_ATTRIBUTE = 'data-npu-course-preview'
 let previewInFlight: Promise<CoursePreviewResult> | null = null
 let plannerPreviewInFlight: Promise<PlannerPreviewResult> | null = null
@@ -44,40 +44,6 @@ function normalizeCode(code: string): string {
   return code.replace(/\s+/g, '').toUpperCase()
 }
 
-function ensurePreviewStyle(): void {
-  if (document.getElementById(PREVIEW_STYLE_ID)) return
-
-  const style = document.createElement('style')
-  style.id = PREVIEW_STYLE_ID
-  style.textContent = `
-    [${PREVIEW_ATTRIBUTE}="subject"] {
-      outline: 2px solid #4f8cff !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-subject"] {
-      outline: 2px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="course"] {
-      box-shadow: inset 4px 0 0 #4f8cff !important;
-      background: rgba(79, 140, 255, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="selected-course"] {
-      box-shadow: inset 4px 0 0 #22a06b !important;
-      background: rgba(34, 160, 107, 0.14) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="enrollment-button"] {
-      outline: 3px solid #ffb020 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-enrollment-button"] {
-      outline: 3px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-  `
-  document.head.appendChild(style)
-}
-
 function findEnrollmentButton(panel: Element): HTMLButtonElement | null {
   const buttons = Array.from(panel.querySelectorAll('button'))
   return buttons.find((button) => isEnrollButtonText(button.textContent ?? '')) ?? null
@@ -95,7 +61,7 @@ async function runCoursePreview(): Promise<CoursePreviewResult> {
   const entries = Object.entries(selections)
 
   clearCoursePreview()
-  ensurePreviewStyle()
+  ensureStyles()
 
   const result: CoursePreviewResult = {
     savedSubjects: entries.length,
@@ -197,7 +163,7 @@ async function runPlannerPreview(): Promise<PlannerPreviewResult> {
   const api = getApi()
 
   clearCoursePreview()
-  ensurePreviewStyle()
+  ensureStyles()
 
   const diagnostics = createPlannerDiagnostics('preview')
   diagnostics.log('preview:start')

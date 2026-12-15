@@ -7,6 +7,7 @@ import { setupInterceptor } from './core/interceptor'
 import { extractDomain } from './utils/domain'
 import { isLikelyNeptunPortal } from './utils/neptun-detect'
 import { extractPath, observeRouteChanges } from './utils/page'
+import { getScriptVersion } from './utils/script-version'
 import type { PageContext } from './types/modules'
 import { infiniteSessionModule } from './modules/infinite-session'
 import { courseStoreModule } from './modules/course-store'
@@ -91,9 +92,7 @@ async function main(): Promise<void> {
   // If not, show it and wait. If declined, exit — no NPU features activate.
   const consentAccepted = await hasConsent(rushStorage)
   if (!consentAccepted) {
-    const version =
-      typeof GM !== 'undefined' && GM.info?.script?.version ? GM.info.script.version : 'dev'
-    const accepted = await showConsentDialog(version)
+    const accepted = await showConsentDialog(getScriptVersion())
     if (accepted) {
       await storeConsent(rushStorage)
       logger.info('consent accepted')

@@ -8,6 +8,7 @@ import {
   SESSION_STORAGE_KEYS,
   readSessionExpiresAt,
 } from '../../types/neptun-api'
+import { normalizeText } from '../../utils/text'
 
 type RefreshReason = 'access-token' | 'session-timeout'
 
@@ -63,13 +64,6 @@ let api: ModuleApi | null = null
 let unsubscribe: (() => void) | null = null
 let visibilityHandler: (() => void) | null = null
 let sessionModalObserver: MutationObserver | null = null
-
-function normalizeMatchText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-}
 
 function getExistingTokenPayload(): TokenAcquiredPayload | null {
   try {
@@ -477,8 +471,8 @@ function suppressSessionTimeoutModals(): void {
 
     for (const btn of Array.from(overlayButtons)) {
       const rawText = (btn.textContent ?? '').trim()
-      const text = normalizeMatchText(rawText)
-      const dialogText = normalizeMatchText(
+      const text = normalizeText(rawText)
+      const dialogText = normalizeText(
         btn.closest('.cdk-overlay-pane, .mat-mdc-dialog-container')?.textContent ?? '',
       )
 

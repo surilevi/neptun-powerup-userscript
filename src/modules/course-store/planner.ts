@@ -15,6 +15,7 @@ import {
   isCourseSelected,
   isEnrollButtonText,
 } from './dom'
+import { normalizeText } from '../../utils/text'
 
 const PLANNER_ROOT_SELECTOR = 'neptun-timetable-planner'
 const PLANNER_LIST_SELECTOR = 'neptun-timetable-planner-list-view'
@@ -62,15 +63,6 @@ export interface PlannerSnapshot {
   /** Ground truth from Neptun's planner API; null when it was unavailable. */
   plannedFromApi: PlannedSubject[] | null
   issues: string[]
-}
-
-function normalizeText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
 }
 
 function isListViewText(text: string): boolean {
@@ -136,12 +128,6 @@ function isPlannerSubjectPanel(panel: Element): boolean {
 
   return (
     !id.startsWith('subject-registration') || id.startsWith(PLANNER_SUBJECT_CONTAINER_ID_PREFIX)
-  )
-}
-
-export function findPlannerSubjectPanel(subjectCode: string, root: ParentNode): Element | null {
-  return (
-    getPlannerSubjectPanels(root).find((panel) => extractSubjectCode(panel) === subjectCode) ?? null
   )
 }
 
@@ -697,11 +683,6 @@ export async function collectPlannerSnapshot(
     plannedFromApi,
     issues,
   }
-}
-
-export function closePlannerIfOpenedByNpu(preparation: PlannerPreparationResult): boolean {
-  if (!preparation.openedPlanner) return false
-  return closePlannerSafely()
 }
 
 export function closePlannerSafely(): boolean {

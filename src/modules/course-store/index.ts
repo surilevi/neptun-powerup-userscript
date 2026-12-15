@@ -1,5 +1,5 @@
 import type { NpuModule, ModuleApi, PageContext } from '../../types/modules'
-import { getApi, setApi, setIsEnrolling, getRouteUnsub, setRouteUnsub } from './state'
+import { setApi, setIsEnrolling } from './state'
 import { loadSelections } from './storage'
 import { autoSearchSubjects, getSubjectPanels, waitForSubjectListing } from './dom'
 import { loadAndEnroll } from './enroll'
@@ -86,34 +86,6 @@ export const courseStoreModule: NpuModule = {
       api.logger.info(`found ${count} stored subject selection(s)`)
     }
 
-    setRouteUnsub(
-      api.bus.on('page:changed', (payload) => {
-        if (payload.path.includes('/subjects/registration')) {
-          const currentApi = getApi()
-          if (!currentApi) return
-          renderModuleUI()
-            .then(async () => {
-              const freshApi = getApi()
-              if (!freshApi) return
-              const sel = await loadSelections()
-              const storedSubjects = Object.keys(sel).length
-              if (storedSubjects > 0) {
-                const storedCourses = Object.values(sel).reduce((sum, arr) => sum + arr.length, 0)
-                freshApi.statusPanel.addMessage(
-                  'info',
-                  `${storedSubjects} saved subject${storedSubjects === 1 ? '' : 's'}, ${storedCourses} course${storedCourses === 1 ? '' : 's'}. Use Load to restore.`,
-                )
-              }
-            })
-            .catch((err) => {
-              const freshApi = getApi()
-              const log = freshApi?.logger ?? console
-              log.error('error in route change handler:', err)
-            })
-        }
-      }),
-    )
-
     const rushOn = api.statusPanel.getCourseRushMode()
     if (rushOn) {
       api.logger.info('Course Rush Mode active - using Neptun timetable planner first')
@@ -174,8 +146,6 @@ export const courseStoreModule: NpuModule = {
     clearCoursePreview()
     savedChoicesUnsub?.()
     savedChoicesUnsub = null
-    getRouteUnsub()?.()
-    setRouteUnsub(null)
     setApi(null)
   },
 }

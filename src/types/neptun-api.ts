@@ -26,18 +26,6 @@
  *   refresh endpoint directly.
  */
 
-export interface NeptunSessionStorage {
-  access_token: string
-  /** 2026.2.9+; absent on older builds. */
-  access_token_expiration_date?: string // ISO 8601
-  /** 2026.2.9+; absent on older builds. */
-  session_expiration_date?: string // ISO 8601
-  /** Pre-2026.2.9 only; absent on current builds. */
-  refresh_token_expiration?: string // ISO 8601
-  login_type: 'web' | string
-  tabId: string // UUID
-}
-
 export interface JwtPayload {
   SessionId: string
   WebSessionType: string
@@ -49,20 +37,6 @@ export interface JwtPayload {
   iss: string
   aud: string
 }
-
-export const KNOWN_ENDPOINTS = {
-  authenticate: 'Account/Authenticate',
-  getNewTokens: 'Account/GetNewTokens',
-  outerLogin: 'Account/OuterLogin',
-  environmentData: 'General/EnvironmentData',
-  unreadMessages: 'Message/GetUnreadedMessagesCount',
-  upcomingEvents: 'Dashboard/GetUpcomingEvents',
-
-  // Subject registration (confirmed 2026-03-22)
-  schedulableSubjects: 'SubjectApplication/SchedulableSubjects',
-  subjectCourses: 'SubjectApplication/GetSubjectsCourses',
-  subjectSignin: 'SubjectApplication/SubjectSignin',
-} as const
 
 export const SESSION_STORAGE_KEYS = {
   accessToken: 'access_token',
@@ -106,9 +80,6 @@ export function readSessionExpiresAt(storage: Pick<Storage, 'getItem'>): number 
 
   return 0
 }
-
-/** Observed access token lifetime in seconds. */
-export const ACCESS_TOKEN_LIFETIME_S = 300 // 5 minutes
 
 /** Refresh access tokens when Neptun's own Angular interceptor would. */
 export const ACCESS_REFRESH_BUFFER_S = 30

@@ -1,36 +1,49 @@
-import { describe, it, expect } from 'vitest'
-import { extractPath, isAuthEndpoint } from '../../src/utils/page'
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createEventBus } from '../../src/core/event-bus'
+import { extractPath, observeRouteChanges } from '../../src/utils/page'
 
 describe('extractPath', () => {
-  it('should extract path from full URL', () => {
+  it('extracts path from full URL', () => {
     expect(extractPath('https://example.hu/hallgato_ng/login')).toBe('/hallgato_ng/login')
   })
 
-  it('should handle paths with query strings', () => {
+  it('strips query strings', () => {
     expect(extractPath('https://example.hu/hallgato_ng/courses?term=2')).toBe(
       '/hallgato_ng/courses',
     )
   })
 
-  it('should handle root path', () => {
+  it('handles root path', () => {
     expect(extractPath('https://example.hu/')).toBe('/')
   })
 })
 
-describe('isAuthEndpoint', () => {
-  it('should match authenticate endpoint', () => {
-    expect(isAuthEndpoint('https://example.hu/hallgatoing/api/Account/Authenticate')).toBe(true)
+describe('observeRouteChanges', () => {
+  let stop: (() => void) | null = null
+
+  afterEach(() => {
+    stop?.()
+    stop = null
+    window.history.replaceState({}, '', '/')
   })
 
-  it('should match refresh token endpoint', () => {
-    expect(isAuthEndpoint('https://example.hu/hallgato_ng/api/Account/GetNewTokens')).toBe(true)
-  })
+  it('emits page:changed on pushState and restores history on cleanup', () => {
+    const bus = createEventBus()
+    const onChange = vi.fn()
+    bus.on('page:changed', onChange)
 
-  it('should not match non-auth endpoints', () => {
-    expect(isAuthEndpoint('https://example.hu/hallgato_ng/api/Courses/List')).toBe(false)
-  })
+    stop = observeRouteChanges(bus)
+    window.history.pushState({}, '', '/hallgatoi/exams/overview/registration')
 
-  it('should be case-insensitive', () => {
-    expect(isAuthEndpoint('https://example.hu/api/account/authenticate')).toBe(true)
+    expect(onChange).toHaveBeenCalledOnce()
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/hallgatoi/exams/overview/registration' }),
+    )
+
+    stop()
+    stop = null
+    window.history.pushState({}, '', '/hallgatoi/dashboard')
+    expect(onChange).toHaveBeenCalledOnce()
   })
 })

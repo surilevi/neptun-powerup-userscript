@@ -1,24 +1,16 @@
 import { delay } from '../../utils/async'
-import { KNOWN_ENDPOINTS } from '../../types/neptun-api'
 import { waitForRequestComplete, type RequestCompletionResult } from '../../utils/xhr'
 import { extractSubjectCodeFromText, isLikelySubjectCode } from '../../utils/subject-code'
 import { getApi } from './state'
 import { waitForElement } from './helpers'
 import { PLANNER_TIMING } from './planner-policy'
+import { normalizeText } from '../../utils/text'
 
+const SCHEDULABLE_SUBJECTS_ENDPOINT = 'SubjectApplication/SchedulableSubjects'
 const AUTO_SEARCH_TIMEOUT_MS = 20_000
 const AUTO_SEARCH_POLL_MS = 250
 const AUTO_SEARCH_STABLE_MS = 500
 const SEARCH_RESULT_SETTLE_GRACE_MS = 2_000
-
-function normalizeButtonText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-}
 
 const SEARCH_BUTTON_PATTERNS = ['targy keres', 'search subject', 'subject search']
 
@@ -126,12 +118,12 @@ function getTextNodeCandidates(root: Element): string[] {
 }
 
 function isSearchButtonText(text: string): boolean {
-  const normalized = normalizeButtonText(text)
+  const normalized = normalizeText(text)
   return SEARCH_BUTTON_PATTERNS.some((pattern) => normalized.includes(pattern))
 }
 
 export function isEnrollButtonText(text: string): boolean {
-  const normalized = normalizeButtonText(text)
+  const normalized = normalizeText(text)
   return ENROLL_BUTTON_PATTERNS.some((pattern) => normalized.includes(pattern))
 }
 
@@ -491,7 +483,7 @@ export async function waitForSubjectListing({
   })
 
   const requestPromise = waitForRequestComplete(
-    KNOWN_ENDPOINTS.schedulableSubjects,
+    SCHEDULABLE_SUBJECTS_ENDPOINT,
     timeoutMs,
     searchStartedAtMs,
   )

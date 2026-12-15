@@ -3,47 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModuleApi } from '../../src/types/modules'
 import { enrollPlannedCourses } from '../../src/modules/course-store/planner-enroll'
 import { setApi } from '../../src/modules/course-store/state'
-
-function createMockApi(): ModuleApi {
-  return {
-    bus: {
-      emit: vi.fn(),
-      on: vi.fn(() => () => {}),
-      off: vi.fn(),
-    },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: vi.fn(async () => undefined),
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
-}
+import { createMockApi } from '../helpers/mock-api'
 
 function plannerFixture(): string {
   return `
@@ -83,6 +43,7 @@ describe('planner-first course enrollment', () => {
   let api: ModuleApi
 
   beforeEach(() => {
+    vi.useFakeTimers()
     document.head.innerHTML = ''
     document.body.innerHTML = plannerFixture()
     sessionStorage.setItem('access_token', 'test-token')
@@ -91,12 +52,19 @@ describe('planner-first course enrollment', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     setApi(null)
     sessionStorage.clear()
     document.head.innerHTML = ''
     document.body.innerHTML = ''
   })
+
+  async function runEnroll() {
+    const promise = enrollPlannedCourses()
+    await vi.advanceTimersByTimeAsync(15_000)
+    return promise
+  }
 
   it('clicks only visible enrollment actions sequentially and verifies each UI update', async () => {
     const requests: PerformanceResourceTiming[] = []
@@ -131,7 +99,7 @@ describe('planner-first course enrollment', () => {
       secondButton.remove()
     })
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     expect(result).toMatchObject({
       plannedSubjects: 2,
@@ -171,7 +139,7 @@ describe('planner-first course enrollment', () => {
     })
     document.querySelector('.enroll-second')?.addEventListener('click', secondClickSpy)
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     expect(result).toMatchObject({
       attempted: 1,
@@ -189,7 +157,6 @@ describe('planner-first course enrollment', () => {
   })
 
   it('continues after a Neptun notification and a subject-level failure', async () => {
-    vi.useFakeTimers()
     const requests: PerformanceResourceTiming[] = []
     vi.spyOn(performance, 'getEntriesByType').mockImplementation(
       () => requests as PerformanceEntryList,
@@ -219,22 +186,16 @@ describe('planner-first course enrollment', () => {
       secondButton.remove()
     })
 
-    try {
-      const enrollment = enrollPlannedCourses()
-      await vi.advanceTimersByTimeAsync(10_000)
-      const result = await enrollment
+    const result = await runEnroll()
 
-      expect(result).toMatchObject({
-        attempted: 2,
-        enrolled: 1,
-        failed: 1,
-        aborted: false,
-      })
-      expect(clickOrder).toEqual(['ABC12DE345', 'BMEVIAUAC00'])
-      expect(result.errors).toContain('ABC12DE345: Neptun reported enrollment failure')
-    } finally {
-      vi.useRealTimers()
-    }
+    expect(result).toMatchObject({
+      attempted: 2,
+      enrolled: 1,
+      failed: 1,
+      aborted: false,
+    })
+    expect(clickOrder).toEqual(['ABC12DE345', 'BMEVIAUAC00'])
+    expect(result.errors).toContain('ABC12DE345: Neptun reported enrollment failure')
   })
 
   it('revalidates every target and skips a later subject whose courses changed', async () => {
@@ -263,7 +224,7 @@ describe('planner-first course enrollment', () => {
     })
     document.querySelector('.enroll-second')?.addEventListener('click', secondClickSpy)
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     expect(result).toMatchObject({
       attempted: 1,
@@ -284,7 +245,7 @@ describe('planner-first course enrollment', () => {
       button.addEventListener('click', enrollmentClickSpy)
     })
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     expect(result.aborted).toBe(true)
     expect(result.errors).toContain('Session expired')
