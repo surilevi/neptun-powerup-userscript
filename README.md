@@ -17,8 +17,8 @@ A script nem helyetted dönt, és nem kerül meg Neptun-szabályokat. A már kiv
 - `Course Store`: elsődlegesen a Neptun `Órarendtervező` részében már kiválasztott pontos kurzusokkal dolgozik. A helyi mentés és visszatöltés továbbra is megmarad tartalékként.
 - `Safe Preview`: az órarendtervezőben vagy helyben mentett kurzustalálatokat és a kapcsolódó felvételi gombokat kiemeli anélkül, hogy kurzust választana vagy tárgyat venne fel.
 - `Course Rush`: az órarendtervező pontos kurzusválasztásait olvassa ki, majd a látható `Tárgy felvétele` gombokat egymás után kattintja. Belépés után magától megnyitja a `Tárgyfelvétel` oldalt, egyszer lefut, majd kikapcsolja önmagát. Üres tervezőnél a helyben mentett választás lehet a tartalék.
-- `Exam Planner`: naptárban mutatja a látható felvett és mentett vizsgaidőpontokat, és továbbra is el tud menteni egy választott időpontot későbbi jelentkezéshez.
-- `Exam Rush`: az aktuálisan látható vizsgaoldalon végigpróbálja a mentett vizsgacélokat.
+- `Exam Planner`: naptárban mutatja a látható felvett vizsgaidőpontokat, és el tud menteni egy választott időpontot későbbi jelentkezéshez.
+- `Exam Rush`: az aktuálisan látható vizsgaoldalon végigpróbálja a mentett vizsgacélokat, megadott nyitási időpontra időzítve vagy az oldal betöltésekor.
 - `JSON backup`: a beállításokból fájlba menti, majd szükség esetén visszaállítja a mentett kurzus- és vizsgaválasztásokat.
 - `Infinite Session`: normál használat közben megpróbálja frissen tartani a munkamenetet. Tárgyfelvételi vagy vizsgajelentkezési roham alatt a Neptun ettől függetlenül is kidobhat.
 - `Theme`: választható színkiemelés a Neptun felületén.
@@ -49,6 +49,18 @@ A felvétel eredményét az NPU a Neptun saját órarendtervező adataiból is v
 Lassú Neptun-betöltésnél a `Course Rush` legfeljebb 60 másodpercig várja meg az órarendtervezőt, majd a tárgy- és kurzussorok betöltését. A tervezőt a Neptun betöltés közben magától is megnyithatja, ezért az NPU minden lépés után újra megnézi a tényleges állapotot, és csak akkor nyúl a vezérlőhöz, ha az tényleg szükséges. Ha a lista így sem készül el, megáll, és nem indítja el automatikusan a helyi tartalékot. Így egy átmeneti betöltési vagy DOM-felismerési hiba nem válhat másik felvételi folyamat engedélyévé.
 
 Az órarendtervezős folyamat minden futása alapértelmezetten részletes állapotnaplót ír a böngésző konzoljára `[NPU:planner]` előtaggal és egyedi futásazonosítóval. Minden bejegyzés egyetlen, olvasható és másolható sor. A napló fázisokat, eltelt időket, elemszámokat és eredményállapotokat tartalmaz; hozzáférési tokent, fiókadatot, tárgykódot és kurzuskódot nem. Hibajelentéshez a konzolban szűrj az előtagra, és másold ki az érintett futás sorait. A telepített verziószám az NPU panel fejlécében látszik, érdemes azt is mellékelni.
+
+## Időzített Exam Rush
+
+A Neptun 2026.2.20 a `Felvétel` gombot minden még meg nem tartott vizsgánál megjeleníti, akkor is, ha a vizsgajelentkezési időszak még nem nyílt meg, és a gomb megerősítő ablak nélkül azonnal elküldi a jelentkezést. Ezért a siker azon múlik, _mikor_ történik a kattintás.
+
+1. A `Vizsgajelentkezés` oldalon a kívánt időpontoknál nyomd meg a `Save` gombot (tárgyanként egy vizsga).
+2. Az NPU panel `Timed Exam Rush` részében állítsd be a nyitás idejét (alapértelmezés: a következő 18:00), majd nyomd meg az `Arm` gombot.
+3. Maradj belépve ezen az oldalon, és hagyd a fület előtérben. A háttérbe tett fül időzítőit a Chrome késleltetheti.
+
+A megadott időpontban (a Neptun API-szerver órájához igazítva, ha a gép órája legalább 2 másodperccel eltér; kisebb eltérést az újrapróbálkozás fed le) az NPU sorban rákattint a mentett vizsgák `Felvétel` gombjára. Ha a Neptun egy jelentkezést nem végleges okkal utasít el (például még nincs vizsgajelentkezési időszak, vagy túlterhelt), a nyitás utáni 90 másodpercben körönként újrapróbálja, vizsgánként legfeljebb 8 kéréssel. Végleges elutasításnál (betelt, már jelentkeztél, nem teljesülő feltétel) nem próbálkozik újra. A Neptun értesítési tálcájából csak az adott kattintás után megjelent üzenetet veszi figyelembe.
+
+Nyitási idő nélkül az `Exam Rush` kapcsoló a korábbi módon működik: az oldal betöltésekor egyszer lefut.
 
 ## Telepítés
 

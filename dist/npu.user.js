@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Neptun PowerUp! Userscript
 // @namespace    https://github.com/surilevi/neptun-powerup-userscript
-// @version      3.5.2
+// @version      3.6.0
 // @author       surilevi
 // @description  Neptun PowerUp! userscript for course and exam workflows
 // @license      MIT
@@ -171,7 +171,6 @@
 			setSessionStatus: () => {},
 			addMessage: () => {},
 			setVersionWarning: () => {},
-			setModuleContent: () => {},
 			setModuleContentElement: () => {},
 			expand: () => {},
 			collapse: () => {},
@@ -185,7 +184,6 @@
 				enabled: false,
 				color: "pink"
 			}),
-			setThemeSettings: () => {},
 			onThemeSettingsChange: () => () => {},
 			dispose: () => {}
 		};
@@ -440,361 +438,518 @@ mat-expansion-panel {
 		} catch {}
 		return "dev";
 	}
-	var MAX_MESSAGES = 5;
-	var COLORS = {
-		bg: "#16213e",
-		bgDark: "#1a1a2e",
-		text: "#e0e0e0",
-		textMuted: "#9e9e9e",
-		accent: "#5c9eff",
-		border: "#2a2a4a",
-		green: "#4caf50",
-		yellow: "#ff9800",
-		red: "#f44336"
-	};
-	function pad2$1(n) {
-		return n < 10 ? `0${n}` : `${n}`;
+	function normalizeText$1(text) {
+		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 	}
+	function pad2(value) {
+		return value < 10 ? `0${value}` : `${value}`;
+	}
+	var NPU_STYLE_ID = "npu-styles";
+	var CSS = `
+.npu, .npu-overlay {
+  --npu-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --npu-material: rgba(246, 246, 248, 0.82);
+  --npu-card: rgba(255, 255, 255, 0.92);
+  --npu-label: #1d1d1f;
+  --npu-secondary: rgba(60, 60, 67, 0.62);
+  --npu-tertiary: rgba(60, 60, 67, 0.34);
+  --npu-separator: rgba(60, 60, 67, 0.14);
+  --npu-fill: rgba(118, 118, 128, 0.12);
+  --npu-fill-strong: rgba(118, 118, 128, 0.2);
+  --npu-blue: #007aff;
+  --npu-green: #34c759;
+  --npu-orange: #ff9500;
+  --npu-red: #ff3b30;
+  --npu-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --npu-radius: 18px;
+  --npu-radius-card: 12px;
+  font-family: var(--npu-font);
+  font-size: 13px;
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+  color: var(--npu-label);
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+}
+@media (prefers-color-scheme: dark) {
+  .npu, .npu-overlay {
+    --npu-material: rgba(30, 30, 32, 0.82);
+    --npu-card: rgba(58, 58, 60, 0.72);
+    --npu-label: #f5f5f7;
+    --npu-secondary: rgba(235, 235, 245, 0.62);
+    --npu-tertiary: rgba(235, 235, 245, 0.3);
+    --npu-separator: rgba(84, 84, 88, 0.6);
+    --npu-fill: rgba(118, 118, 128, 0.24);
+    --npu-fill-strong: rgba(118, 118, 128, 0.36);
+    --npu-blue: #0a84ff;
+    --npu-green: #30d158;
+    --npu-orange: #ff9f0a;
+    --npu-red: #ff453a;
+    --npu-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.7), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  }
+}
+.npu *, .npu-overlay * { box-sizing: border-box; font-family: inherit; letter-spacing: inherit; }
+.npu button, .npu input, .npu-overlay button { font: inherit; margin: 0; }
+
+/* ---------- Root, badge, panel ---------- */
+.npu { position: fixed; right: 18px; bottom: 18px; z-index: 99999; }
+.npu.npu-floating { bottom: 76px; z-index: 99998; }
+.npu-floating .npu-btn { box-shadow: var(--npu-shadow); padding: 8px 14px; border-radius: 980px; }
+.npu-material {
+  background: var(--npu-material);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+  box-shadow: var(--npu-shadow);
+}
+.npu-badge {
+  width: 46px; height: 46px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; position: relative; user-select: none;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.npu-badge:hover { transform: scale(1.06); }
+.npu-badge-label { font-size: 11px; font-weight: 700; color: var(--npu-blue); letter-spacing: 0.02em; }
+.npu-badge .npu-dot { position: absolute; top: 5px; right: 5px; }
+.npu-badge.is-armed { animation: npu-armed 2.4s ease-in-out infinite; }
+@keyframes npu-armed {
+  0%, 100% { box-shadow: var(--npu-shadow), 0 0 0 0 rgba(0, 122, 255, 0.35); }
+  50% { box-shadow: var(--npu-shadow), 0 0 0 7px rgba(0, 122, 255, 0); }
+}
+.npu-panel {
+  width: 360px; max-height: min(76vh, 680px);
+  border-radius: var(--npu-radius);
+  display: flex; flex-direction: column; overflow: hidden;
+  animation: npu-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes npu-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+.npu-panel[hidden], .npu-badge[hidden], .npu [hidden] { display: none !important; }
+.npu-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px 14px 10px 16px; flex-shrink: 0;
+}
+.npu-title { flex: 1; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; }
+.npu-pill {
+  font-size: 11px; font-weight: 500; color: var(--npu-secondary);
+  background: var(--npu-fill); border-radius: 980px; padding: 1px 7px;
+}
+.npu-icon-btn {
+  width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--npu-fill); color: var(--npu-secondary);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; line-height: 1; padding: 0;
+  transition: background 0.15s;
+}
+.npu-icon-btn:hover { background: var(--npu-fill-strong); color: var(--npu-label); }
+.npu-body { overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.npu-body > * { flex-shrink: 0; }
+.npu-body::-webkit-scrollbar { width: 6px; }
+.npu-body::-webkit-scrollbar-thumb { background: var(--npu-tertiary); border-radius: 3px; }
+
+/* ---------- Dots ---------- */
+.npu-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--npu-green); flex-shrink: 0; }
+.npu-dot.is-warn { background: var(--npu-orange); }
+.npu-dot.is-error { background: var(--npu-red); }
+.npu-dot.is-idle { background: var(--npu-tertiary); }
+
+/* ---------- Grouped cards and list rows ---------- */
+.npu-card { background: var(--npu-card); border-radius: var(--npu-radius-card); overflow: hidden; }
+.npu-card.is-padded { padding: 10px 12px; }
+.npu-card.is-warning { background: color-mix(in srgb, var(--npu-orange) 14%, var(--npu-card)); }
+.npu-row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 40px; padding: 8px 12px; position: relative;
+}
+.npu-row + .npu-row::before {
+  content: ''; position: absolute; top: 0; left: 12px; right: 0;
+  border-top: 0.5px solid var(--npu-separator);
+}
+.npu-row-title { flex: 1; min-width: 0; }
+.npu-row-value { color: var(--npu-secondary); font-variant-numeric: tabular-nums; }
+.npu-section-label {
+  font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--npu-secondary); padding: 2px 12px 0;
+}
+.npu-heading { font-size: 15px; font-weight: 600; letter-spacing: -0.015em; margin: 2px 2px 0; }
+.npu-footnote { font-size: 11px; color: var(--npu-secondary); line-height: 1.4; }
+.npu-text-strong { font-weight: 600; }
+.npu-text-ok { color: var(--npu-green); }
+.npu-text-warn { color: var(--npu-orange); }
+.npu-text-error { color: var(--npu-red); }
+.npu-mono { font-variant-numeric: tabular-nums; }
+.npu-stack { display: flex; flex-direction: column; gap: 8px; }
+.npu-inline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.npu-inline > .npu-grow { flex: 1; }
+.npu-split { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ---------- Buttons ---------- */
+.npu-btn {
+  border: 0; cursor: pointer; border-radius: 8px;
+  padding: 6px 12px; font-size: 13px; font-weight: 500; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  transition: filter 0.15s, opacity 0.15s, background 0.15s;
+  white-space: nowrap;
+}
+.npu-btn:hover { filter: brightness(1.06); }
+.npu-btn:active { filter: brightness(0.92); }
+.npu-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+.npu-btn.is-small { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+.npu-btn.is-block { width: 100%; }
+.npu-btn.is-filled { background: var(--npu-blue); color: #fff; }
+.npu-btn.is-tinted { background: color-mix(in srgb, var(--npu-blue) 15%, transparent); color: var(--npu-blue); }
+.npu-btn.is-gray { background: var(--npu-fill); color: var(--npu-label); }
+.npu-btn.is-danger { background: color-mix(in srgb, var(--npu-red) 13%, transparent); color: var(--npu-red); }
+.npu-btn.is-plain { background: transparent; color: var(--npu-blue); padding-left: 4px; padding-right: 4px; }
+.npu-btn.is-warning { background: var(--npu-orange); color: #fff; }
+.npu-remove {
+  width: 20px; height: 20px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
+  background: var(--npu-red); color: #fff; font-size: 14px; line-height: 20px; font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ---------- iOS switch ---------- */
+.npu-switch { position: relative; display: inline-flex; flex-shrink: 0; cursor: pointer; }
+.npu-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.npu-switch-track {
+  width: 42px; height: 26px; border-radius: 13px; background: var(--npu-fill-strong);
+  transition: background 0.25s; position: relative;
+}
+.npu-switch-track::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform 0.25s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.npu-switch input:checked + .npu-switch-track { background: var(--npu-green); }
+.npu-switch input:checked + .npu-switch-track::after { transform: translateX(16px); }
+.npu-switch input:focus-visible + .npu-switch-track { outline: 2px solid var(--npu-blue); outline-offset: 2px; }
+
+/* ---------- Inputs ---------- */
+.npu-input {
+  border: 0; border-radius: 8px; background: var(--npu-fill); color: var(--npu-label);
+  padding: 7px 10px; font-size: 13px; min-width: 0; width: 100%;
+  font-variant-numeric: tabular-nums; color-scheme: light dark;
+}
+.npu-input:focus { outline: 2px solid color-mix(in srgb, var(--npu-blue) 55%, transparent); }
+
+/* ---------- Activity feed ---------- */
+.npu-activity .npu-row { min-height: 0; padding: 7px 12px; align-items: flex-start; font-size: 12px; }
+.npu-activity-icon {
+  width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; font-weight: 700; color: #fff; background: var(--npu-green);
+}
+.npu-activity-icon.is-warn { background: var(--npu-orange); }
+.npu-activity-icon.is-error { background: var(--npu-red); }
+.npu-activity-text { flex: 1; word-break: break-word; }
+.npu-activity-time { font-size: 11px; color: var(--npu-tertiary); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* ---------- Status line with leading dot ---------- */
+.npu-status { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; }
+.npu-status .npu-dot { margin-top: 4px; }
+
+/* ---------- Disclosure ---------- */
+.npu-disclosure > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; user-select: none;
+}
+.npu-disclosure > summary::-webkit-details-marker { display: none; }
+.npu-disclosure > summary::after {
+  content: '\\203A'; margin-left: auto; color: var(--npu-tertiary); font-size: 18px; line-height: 1;
+  transition: transform 0.2s;
+}
+.npu-disclosure[open] > summary::after { transform: rotate(90deg); }
+.npu-disclosure-body { padding: 0 12px 10px; }
+
+/* ---------- Color swatches ---------- */
+.npu-swatch {
+  width: 22px; height: 22px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15); transition: transform 0.15s;
+}
+.npu-swatch.is-active { box-shadow: 0 0 0 2px var(--npu-card), 0 0 0 4px var(--npu-blue); }
+
+/* ---------- Calendar ---------- */
+.npu-cal-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px 6px; }
+.npu-cal-title { flex: 1; font-weight: 600; }
+.npu-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 8px 6px; }
+.npu-cal-weekday { font-size: 10px; font-weight: 600; color: var(--npu-tertiary); text-align: center; padding: 2px 0; }
+.npu-cal-day {
+  height: 32px; border: 0; background: transparent; color: var(--npu-label); cursor: pointer; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  font-size: 13px; font-variant-numeric: tabular-nums; border-radius: 50%;
+}
+.npu-cal-day > span:first-child { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.npu-cal-day.is-muted { color: var(--npu-tertiary); }
+.npu-cal-day.is-today > span:first-child { color: var(--npu-red); font-weight: 600; }
+.npu-cal-day.is-selected > span:first-child { background: var(--npu-blue); color: #fff; font-weight: 600; }
+.npu-cal-day.is-today.is-selected > span:first-child { background: var(--npu-red); }
+.npu-cal-marks { display: flex; gap: 2px; height: 4px; }
+.npu-cal-mark { width: 4px; height: 4px; border-radius: 50%; background: var(--npu-blue); }
+.npu-cal-mark.is-registered { background: var(--npu-green); }
+.npu-cal-details { border-top: 0.5px solid var(--npu-separator); max-height: 120px; overflow-y: auto; }
+
+/* ---------- Consent sheet ---------- */
+.npu-overlay {
+  position: fixed; inset: 0; z-index: 999999; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.npu-sheet { width: min(400px, 92vw); border-radius: 22px; padding: 22px 20px 16px; }
+.npu-sheet-title { font-size: 20px; font-weight: 700; text-align: center; letter-spacing: -0.02em; }
+.npu-sheet ul { margin: 12px 0; padding: 0; list-style: none; }
+.npu-sheet li { padding: 8px 0 8px 22px; position: relative; font-size: 13px; }
+.npu-sheet li::before { content: '\\2022'; position: absolute; left: 6px; color: var(--npu-orange); font-weight: 700; }
+.npu-sheet-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.npu-sheet-actions .npu-btn { padding: 10px 12px; font-size: 15px; border-radius: 12px; }
+
+/* ---------- Things NPU adds to Neptun's own tables & preview overlays ---------- */
+.npu-row-save-slot { position: absolute; top: 8px; right: 8px; z-index: 3; }
+.npu-row-save {
+  font: 500 11px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  border: 0; border-radius: 980px; padding: 3px 9px; cursor: pointer;
+  background: rgba(0, 122, 255, 0.12); color: #007aff; transition: background 0.15s;
+}
+.npu-row-save:hover { background: rgba(0, 122, 255, 0.2); }
+.npu-row-save.is-saved { background: #007aff; color: #fff; }
+tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box-shadow: inset 3px 0 0 #007aff; }
+[data-npu-course-preview="subject"] { outline: 2px solid #4f8cff !important; outline-offset: 2px !important; }
+[data-npu-course-preview="unavailable-subject"] { outline: 2px solid #d64545 !important; outline-offset: 2px !important; }
+[data-npu-course-preview="course"], [data-npu-exam-preview="row"] {
+  box-shadow: inset 4px 0 0 #4f8cff !important; background: rgba(79, 140, 255, 0.12) !important;
+}
+[data-npu-course-preview="selected-course"] {
+  box-shadow: inset 4px 0 0 #22a06b !important; background: rgba(34, 160, 107, 0.14) !important;
+}
+[data-npu-course-preview="enrollment-button"], [data-npu-exam-preview="enrollment-button"] {
+  outline: 3px solid #ffb020 !important; outline-offset: 2px !important;
+}
+[data-npu-exam-preview="unavailable-row"] {
+  box-shadow: inset 4px 0 0 #d64545 !important; background: rgba(214, 69, 69, 0.12) !important;
+}
+[data-npu-course-preview="unavailable-enrollment-button"], [data-npu-exam-preview="unavailable-enrollment-button"] {
+  outline: 3px solid #d64545 !important; outline-offset: 2px !important;
+}
+`;
+	function ensureStyles(doc = document) {
+		if (doc.getElementById("npu-styles")) return;
+		const style = doc.createElement("style");
+		style.id = NPU_STYLE_ID;
+		style.textContent = CSS;
+		(doc.head ?? doc.documentElement).appendChild(style);
+	}
+	function el(tag, props = {}, children = []) {
+		ensureStyles();
+		const node = document.createElement(tag);
+		if (props.class) node.className = props.class;
+		if (props.id) node.id = props.id;
+		if (props.title) node.title = props.title;
+		if (props.text !== void 0) node.textContent = props.text;
+		for (const [name, value] of Object.entries(props.attrs ?? {})) node.setAttribute(name, value);
+		for (const child of children) {
+			if (child === null || child === void 0 || child === false) continue;
+			node.append(child);
+		}
+		return node;
+	}
+	function clearChildren(node) {
+		while (node.firstChild) node.removeChild(node.firstChild);
+	}
+	function button(label, options = {}) {
+		const classes = ["npu-btn", `is-${options.variant ?? "gray"}`];
+		if (options.small) classes.push("is-small");
+		if (options.block) classes.push("is-block");
+		if (options.class) classes.push(options.class);
+		const node = el("button", {
+			class: classes.join(" "),
+			text: label,
+			title: options.title,
+			id: options.id
+		});
+		node.type = "button";
+		if (options.onClick) node.addEventListener("click", options.onClick);
+		return node;
+	}
+	function toggleSwitch(checked, onChange, label) {
+		const input = el("input", { attrs: { "aria-label": label } });
+		input.type = "checkbox";
+		input.checked = checked;
+		input.addEventListener("change", () => onChange(input.checked));
+		return {
+			root: el("label", { class: "npu-switch" }, [input, el("span", { class: "npu-switch-track" })]),
+			input
+		};
+	}
+	function row(title, accessory, options = {}) {
+		return el("div", {
+			class: "npu-row",
+			title: options.title
+		}, [typeof title === "string" ? el("span", {
+			class: "npu-row-title",
+			text: title
+		}) : title, accessory]);
+	}
+	function card(children, options = {}) {
+		const classes = ["npu-card"];
+		if (options.padded) classes.push("is-padded");
+		if (options.class) classes.push(options.class);
+		return el("div", { class: classes.join(" ") }, children);
+	}
+	function sectionLabel(text) {
+		return el("div", {
+			class: "npu-section-label",
+			text
+		});
+	}
+	function footnote(text) {
+		return el("div", {
+			class: "npu-footnote",
+			text
+		});
+	}
+	function setDot(dot, state) {
+		dot.classList.toggle("is-warn", state === "warn");
+		dot.classList.toggle("is-error", state === "error");
+		dot.classList.toggle("is-idle", state === "idle");
+	}
+	function disclosure(summary, body, open = false) {
+		const node = el("details", { class: "npu-disclosure" }, [el("summary", {}, Array.isArray(summary) ? summary : [summary]), el("div", { class: "npu-disclosure-body" }, body)]);
+		node.open = open;
+		return node;
+	}
+	var MAX_MESSAGES = 5;
+	var TITLE = "Neptun PowerUp!";
+	var FLASH_MS = 3e3;
+	var LEVEL_GLYPH = {
+		info: "✓",
+		warn: "!",
+		error: "✕"
+	};
 	function formatTime(date) {
-		return `${pad2$1(date.getHours())}:${pad2$1(date.getMinutes())}:${pad2$1(date.getSeconds())}`;
+		return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 	}
 	function formatCountdown(ms) {
 		if (ms <= 0) return "0s";
 		const totalSec = Math.ceil(ms / 1e3);
 		const min = Math.floor(totalSec / 60);
 		const sec = totalSec % 60;
-		return min > 0 ? `${min}m ${pad2$1(sec)}s` : `${sec}s`;
+		return min > 0 ? `${min}m ${pad2(sec)}s` : `${sec}s`;
 	}
-	function levelIcon(level) {
-		switch (level) {
-			case "info": return "✓";
-			case "warn": return "⚠";
-			case "error": return "✕";
-		}
-	}
-	function levelColor(level) {
-		switch (level) {
-			case "info": return COLORS.green;
-			case "warn": return COLORS.yellow;
-			case "error": return COLORS.red;
-		}
+	function isAutoExpandPath(path) {
+		return path.includes("/login") || path.includes("/subjects/registration");
 	}
 	function createStatusPanel(bus, rushCallbacks, rushInitial, themeInitial) {
 		let expanded = false;
+		let settingsVisible = false;
 		let sessionState = "active";
 		let sessionRemainingMs = 0;
 		let countdownTimer = null;
 		let flashTimer = null;
 		let isFlashing = false;
-		const messages = [];
-		const unsubs = [];
 		let courseRushOn = rushInitial?.courseRush ?? false;
 		let examRushOn = rushInitial?.examRush ?? false;
-		let settingsVisible = false;
-		let settingsContainer = null;
-		let normalContent = null;
-		let gearBtn = null;
-		let titleSpanRef = null;
-		let themeSettings = themeInitial ? { ...themeInitial } : { ...DEFAULT_THEME };
+		const themeSettings = themeInitial ? { ...themeInitial } : { ...DEFAULT_THEME };
 		const themeChangeCallbacks = [];
-		let root = null;
-		let badge = null;
-		let badgeDot = null;
-		let panel = null;
-		let headerDot = null;
-		let sessionLine = null;
-		let messageList = null;
-		let versionWarningSection = null;
-		let moduleSection = null;
-		let minimizeBtn = null;
-		let courseRushToggle = null;
-		let examRushToggle = null;
-		function build() {
-			root = document.createElement("div");
-			root.id = "npu-status-root";
-			root.style.cssText = `
-      position: fixed;
-      bottom: 16px;
-      right: 16px;
-      z-index: 99999;
-      font-family: system-ui, -apple-system, sans-serif;
-      font-size: 13px;
-      color: ${COLORS.text};
-      line-height: 1.4;
-    `;
-			badge = document.createElement("div");
-			badge.id = "npu-badge";
-			badge.style.cssText = `
-      width: 40px;
-      height: 40px;
-      border-radius: 20px;
-      background: ${COLORS.bgDark};
-      border: 1px solid ${COLORS.border};
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      opacity: 0.85;
-      transition: opacity 0.2s;
-      position: relative;
-      user-select: none;
-    `;
-			badge.addEventListener("mouseenter", () => {
-				if (badge) badge.style.opacity = "1";
-			});
-			badge.addEventListener("mouseleave", () => {
-				if (badge) badge.style.opacity = "0.85";
-			});
-			const badgeLabel = document.createElement("span");
-			badgeLabel.style.cssText = `
-      font-size: 11px;
-      font-weight: 700;
-      color: ${COLORS.accent};
-      letter-spacing: 0.5px;
-    `;
-			badgeLabel.textContent = "NPU";
-			badge.appendChild(badgeLabel);
-			badgeDot = document.createElement("span");
-			badgeDot.style.cssText = `
-      position: absolute;
-      top: 4px;
-      right: 4px;
-      width: 8px;
-      height: 8px;
-      border-radius: 4px;
-      background: ${COLORS.green};
-    `;
-			badge.appendChild(badgeDot);
-			badge.addEventListener("click", () => toggle());
-			root.appendChild(badge);
-			panel = document.createElement("div");
-			panel.id = "npu-panel";
-			panel.style.cssText = `
-      width: 320px;
-      max-height: 400px;
-      overflow-y: auto;
-      background: ${COLORS.bg};
-      border: 1px solid ${COLORS.border};
-      border-radius: 8px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-      display: none;
-      flex-direction: column;
-    `;
-			const header = document.createElement("div");
-			header.style.cssText = `
-      display: flex;
-      align-items: center;
-      padding: 10px 14px;
-      border-bottom: 1px solid ${COLORS.border};
-      flex-shrink: 0;
-    `;
-			titleSpanRef = document.createElement("span");
-			titleSpanRef.style.cssText = `
-      font-weight: 700;
-      font-size: 14px;
-      color: ${COLORS.accent};
-      flex: 1;
-    `;
-			titleSpanRef.textContent = "Neptun PowerUp!";
-			header.appendChild(titleSpanRef);
-			const versionSpan = document.createElement("span");
-			versionSpan.style.cssText = `
-      font-size: 10px;
-      font-weight: 600;
-      color: ${COLORS.textMuted};
-      margin-right: 8px;
-      flex-shrink: 0;
-    `;
-			versionSpan.textContent = `v${getScriptVersion()}`;
-			versionSpan.title = "Installed Neptun PowerUp! userscript version";
-			header.appendChild(versionSpan);
-			headerDot = document.createElement("span");
-			headerDot.style.cssText = `
-      width: 8px;
-      height: 8px;
-      border-radius: 4px;
-      background: ${COLORS.green};
-      margin-right: 10px;
-    `;
-			header.appendChild(headerDot);
-			gearBtn = document.createElement("button");
-			gearBtn.style.cssText = `
-      background: none;
-      border: none;
-      color: ${COLORS.textMuted};
-      cursor: pointer;
-      font-size: 14px;
-      padding: 0 4px;
-      line-height: 1;
-      margin-right: 6px;
-    `;
-			gearBtn.textContent = "⚙";
-			gearBtn.title = "Settings";
-			gearBtn.addEventListener("click", () => toggleSettings());
-			header.appendChild(gearBtn);
-			minimizeBtn = document.createElement("button");
-			minimizeBtn.style.cssText = `
-      background: none;
-      border: none;
-      color: ${COLORS.textMuted};
-      cursor: pointer;
-      font-size: 16px;
-      padding: 0 2px;
-      line-height: 1;
-    `;
-			minimizeBtn.textContent = "✕";
-			minimizeBtn.addEventListener("click", () => collapse());
-			header.appendChild(minimizeBtn);
-			panel.appendChild(header);
-			const sessionSection = document.createElement("div");
-			sessionSection.style.cssText = `
-      padding: 8px 14px;
-      border-bottom: 1px solid ${COLORS.border};
-      flex-shrink: 0;
-    `;
-			sessionLine = document.createElement("div");
-			sessionLine.style.cssText = `
-      font-size: 12px;
-      color: ${COLORS.textMuted};
-    `;
-			sessionLine.textContent = "Session: waiting for token...";
-			sessionLine.title = "Session keep-alive is best-effort. Neptun may still force logout during course or exam registration rushes.";
-			sessionSection.appendChild(sessionLine);
-			const rushSection = document.createElement("div");
-			rushSection.style.cssText = `
-      padding: 8px 14px;
-      border-bottom: 1px solid ${COLORS.border};
-      flex-shrink: 0;
-      display: flex;
-      gap: 14px;
-      align-items: center;
-    `;
-			const styleEl = document.createElement("style");
-			styleEl.textContent = `
-      @keyframes npu-pulse {
-        0%, 100% { box-shadow: 0 0 4px rgba(92, 158, 255, 0.3); }
-        50% { box-shadow: 0 0 12px rgba(92, 158, 255, 0.8); }
-      }
-      .npu-rush-toggle {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        cursor: pointer;
-        font-size: 11px;
-        color: ${COLORS.textMuted};
-        user-select: none;
-      }
-      .npu-rush-toggle input {
-        position: absolute;
-        opacity: 0;
-        width: 0;
-        height: 0;
-      }
-      .npu-rush-track {
-        position: relative;
-        width: 30px;
-        height: 16px;
-        background: #555;
-        border-radius: 8px;
-        transition: background 0.2s;
-        flex-shrink: 0;
-      }
-      .npu-rush-track::after {
-        content: '';
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 12px;
-        height: 12px;
-        background: white;
-        border-radius: 50%;
-        transition: transform 0.2s;
-      }
-      .npu-rush-toggle input:checked + .npu-rush-track {
-        background: ${COLORS.green};
-      }
-      .npu-rush-toggle input:checked + .npu-rush-track::after {
-        transform: translateX(14px);
-      }
-    `;
-			rushSection.appendChild(styleEl);
-			const courseLabel = document.createElement("label");
-			courseLabel.className = "npu-rush-toggle";
-			courseLabel.title = "After login, enroll exact courses already added to Neptun timetable planner. Locally saved courses are the fallback when the planner is empty. Disable Neptun’s registration confirmation popup first.";
-			courseRushToggle = document.createElement("input");
-			courseRushToggle.type = "checkbox";
-			courseRushToggle.checked = courseRushOn;
-			courseRushToggle.addEventListener("change", () => {
-				courseRushOn = courseRushToggle.checked;
-				updateDots();
-				rushCallbacks?.onCourseRushChange(courseRushOn);
-			});
-			const courseTrack = document.createElement("span");
-			courseTrack.className = "npu-rush-track";
-			const courseLabelText = document.createElement("span");
-			courseLabelText.textContent = "Course Rush";
-			courseLabel.appendChild(courseRushToggle);
-			courseLabel.appendChild(courseTrack);
-			courseLabel.appendChild(courseLabelText);
-			rushSection.appendChild(courseLabel);
-			const examLabel = document.createElement("label");
-			examLabel.className = "npu-rush-toggle";
-			examLabel.title = "After login, open exams and enroll saved dates. Session keep-alive is not guaranteed during registration rushes.";
-			examRushToggle = document.createElement("input");
-			examRushToggle.type = "checkbox";
-			examRushToggle.checked = examRushOn;
-			examRushToggle.addEventListener("change", () => {
-				examRushOn = examRushToggle.checked;
-				updateDots();
-				rushCallbacks?.onExamRushChange(examRushOn);
-			});
-			const examTrack = document.createElement("span");
-			examTrack.className = "npu-rush-track";
-			const examLabelText = document.createElement("span");
-			examLabelText.textContent = "Exam Rush";
-			examLabel.appendChild(examRushToggle);
-			examLabel.appendChild(examTrack);
-			examLabel.appendChild(examLabelText);
-			rushSection.appendChild(examLabel);
-			versionWarningSection = document.createElement("div");
-			versionWarningSection.id = "npu-version-warning";
-			versionWarningSection.style.cssText = `
-      display: none;
-      padding: 8px 14px;
-      border-bottom: 1px solid ${COLORS.border};
-      flex-shrink: 0;
-    `;
-			const messageFeedSection = document.createElement("div");
-			messageFeedSection.style.cssText = `
-      padding: 6px 14px;
-      max-height: 120px;
-      overflow-y: auto;
-      flex-shrink: 0;
-    `;
-			messageList = document.createElement("div");
-			messageList.id = "npu-messages";
-			messageFeedSection.appendChild(messageList);
-			moduleSection = document.createElement("div");
-			moduleSection.id = "npu-module-section";
-			moduleSection.style.cssText = `
-      padding: 8px 14px;
-      flex-shrink: 0;
-    `;
-			normalContent = document.createElement("div");
-			normalContent.id = "npu-normal-content";
-			normalContent.appendChild(sessionSection);
-			normalContent.appendChild(rushSection);
-			normalContent.appendChild(versionWarningSection);
-			normalContent.appendChild(messageFeedSection);
-			normalContent.appendChild(moduleSection);
-			panel.appendChild(normalContent);
-			settingsContainer = document.createElement("div");
-			settingsContainer.id = "npu-settings";
-			settingsContainer.style.cssText = `padding: 12px 14px; display: none;`;
-			buildSettingsContent(settingsContainer);
-			panel.appendChild(settingsContainer);
-			root.appendChild(panel);
+		const messages = [];
+		const unsubs = [];
+		const badgeDot = el("span", { class: "npu-dot" });
+		const badge = el("div", {
+			id: "npu-badge",
+			class: "npu-badge npu-material",
+			title: TITLE
+		}, [el("span", {
+			class: "npu-badge-label",
+			text: "NPU"
+		}), badgeDot]);
+		const headerDot = el("span", {
+			class: "npu-dot",
+			title: "Session"
+		});
+		const titleEl = el("span", {
+			class: "npu-title",
+			text: TITLE
+		});
+		const versionEl = el("span", {
+			class: "npu-pill",
+			text: `v${getScriptVersion()}`,
+			title: "Installed Neptun PowerUp! userscript version"
+		});
+		const gearBtn = el("button", {
+			class: "npu-icon-btn",
+			text: "⚙",
+			title: "Settings"
+		});
+		const closeBtn = el("button", {
+			class: "npu-icon-btn",
+			text: "✕",
+			title: "Minimize"
+		});
+		gearBtn.type = "button";
+		closeBtn.type = "button";
+		const sessionValue = el("span", {
+			class: "npu-row-value",
+			text: "Waiting for token…"
+		});
+		const courseSwitch = toggleSwitch(courseRushOn, (on) => {
+			courseRushOn = on;
+			renderIndicators();
+			rushCallbacks?.onCourseRushChange(on);
+		}, "Course Rush");
+		const examSwitch = toggleSwitch(examRushOn, (on) => {
+			examRushOn = on;
+			renderIndicators();
+			rushCallbacks?.onExamRushChange(on);
+		}, "Exam Rush");
+		const controlsCard = card([
+			row("Session", el("span", { class: "npu-inline" }, [sessionValue]), { title: "Session keep-alive is best-effort. Neptun may still force logout during course or exam registration rushes." }),
+			row("Course Rush", courseSwitch.root, { title: "After login, enroll exact courses already added to Neptun timetable planner. Locally saved courses are the fallback when the planner is empty. Disable Neptun’s registration confirmation popup first." }),
+			row("Exam Rush", examSwitch.root, { title: "Click Felvétel for saved exam dates: at the time set in Timed Exam Rush, or when the exam page loads if no time is set." })
+		]);
+		const versionWarningSection = el("div", { id: "npu-version-warning" });
+		versionWarningSection.hidden = true;
+		const messageList = el("div", {
+			id: "npu-messages",
+			class: "npu-card npu-activity"
+		});
+		const activitySection = el("div", { class: "npu-stack" }, [sectionLabel("Activity"), messageList]);
+		activitySection.hidden = true;
+		const moduleSection = el("div", { id: "npu-module-section" });
+		const normalContent = el("div", {
+			id: "npu-normal-content",
+			class: "npu-body"
+		}, [
+			controlsCard,
+			versionWarningSection,
+			moduleSection,
+			activitySection
+		]);
+		const settingsContainer = el("div", {
+			id: "npu-settings",
+			class: "npu-body"
+		});
+		settingsContainer.hidden = true;
+		buildSettingsContent(settingsContainer);
+		const panel = el("div", {
+			id: "npu-panel",
+			class: "npu-panel npu-material"
+		}, [
+			el("div", { class: "npu-header" }, [
+				titleEl,
+				versionEl,
+				headerDot,
+				gearBtn,
+				closeBtn
+			]),
+			normalContent,
+			settingsContainer
+		]);
+		panel.hidden = true;
+		let root = el("div", {
+			id: "npu-status-root",
+			class: "npu"
+		}, [badge, panel]);
+		badge.addEventListener("click", () => toggle());
+		gearBtn.addEventListener("click", () => showSettings(!settingsVisible));
+		closeBtn.addEventListener("click", () => collapse());
+		function mount() {
+			if (!root) return;
 			try {
 				document.body.appendChild(root);
 			} catch {
@@ -804,453 +959,318 @@ mat-expansion-panel {
 			}
 		}
 		function buildSettingsContent(container) {
-			const appearanceHeader = document.createElement("div");
-			appearanceHeader.style.cssText = `color: ${COLORS.accent}; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;`;
-			appearanceHeader.textContent = "Appearance";
-			container.appendChild(appearanceHeader);
-			const themeRow = document.createElement("div");
-			themeRow.style.cssText = "display: flex; align-items: center; gap: 10px; margin-bottom: 8px;";
-			const themeLabel = document.createElement("label");
-			themeLabel.className = "npu-rush-toggle";
-			const themeCheckbox = document.createElement("input");
-			themeCheckbox.type = "checkbox";
-			themeCheckbox.checked = themeSettings.enabled;
-			const themeTrack = document.createElement("span");
-			themeTrack.className = "npu-rush-track";
-			const themeLabelText = document.createElement("span");
-			themeLabelText.textContent = "Theme";
-			themeLabel.appendChild(themeCheckbox);
-			themeLabel.appendChild(themeTrack);
-			themeLabel.appendChild(themeLabelText);
-			themeRow.appendChild(themeLabel);
-			const colorRow = document.createElement("div");
-			colorRow.style.cssText = "display: flex; gap: 6px; margin-left: auto;";
-			function updateColorCircles() {
-				colorRow.querySelectorAll(".npu-color-circle").forEach((el) => {
-					const circle = el;
-					const isActive = circle.dataset.color === themeSettings.color;
-					circle.style.border = isActive ? "2px solid white" : "2px solid transparent";
-					circle.style.transform = isActive ? "scale(1.15)" : "scale(1)";
-				});
+			const swatches = el("div", { class: "npu-inline" });
+			const themeSwitch = toggleSwitch(themeSettings.enabled, (on) => {
+				themeSettings.enabled = on;
+				notifyThemeChange();
+			}, "Theme");
+			function renderSwatches() {
+				for (const swatch of Array.from(swatches.children)) swatch.classList.toggle("is-active", swatch.dataset.color === themeSettings.color);
 			}
 			for (const preset of THEME_PRESETS) {
-				const circle = document.createElement("div");
-				circle.className = "npu-color-circle";
-				circle.dataset.color = preset.key;
-				circle.title = preset.name;
-				circle.style.cssText = `
-        width: 18px; height: 18px; border-radius: 50%;
-        background: ${preset.primary}; cursor: pointer;
-        transition: transform 0.15s, border 0.15s;
-        border: 2px solid ${themeSettings.color === preset.key ? "white" : "transparent"};
-        transform: ${themeSettings.color === preset.key ? "scale(1.15)" : "scale(1)"};
-      `;
-				circle.addEventListener("click", () => {
+				const swatch = el("button", {
+					class: "npu-swatch",
+					title: preset.name
+				});
+				swatch.type = "button";
+				swatch.dataset.color = preset.key;
+				swatch.style.background = preset.primary;
+				swatch.addEventListener("click", () => {
 					themeSettings.color = preset.key;
 					if (!themeSettings.enabled) {
 						themeSettings.enabled = true;
-						themeCheckbox.checked = true;
+						themeSwitch.input.checked = true;
 					}
-					updateColorCircles();
+					renderSwatches();
 					notifyThemeChange();
 				});
-				colorRow.appendChild(circle);
+				swatches.appendChild(swatch);
 			}
-			themeCheckbox.addEventListener("change", () => {
-				themeSettings.enabled = themeCheckbox.checked;
-				notifyThemeChange();
-			});
-			themeRow.appendChild(colorRow);
-			container.appendChild(themeRow);
-			if (rushCallbacks?.onExportSavedChoices || rushCallbacks?.onImportSavedChoices) {
-				const dataHeader = document.createElement("div");
-				dataHeader.style.cssText = `color: ${COLORS.accent}; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 16px; margin-bottom: 8px; padding-top: 12px; border-top: 1px solid ${COLORS.border};`;
-				dataHeader.textContent = "Saved choices";
-				container.appendChild(dataHeader);
-				const dataNote = document.createElement("div");
-				dataNote.style.cssText = `font-size: 10px; color: ${COLORS.textMuted}; margin-bottom: 8px;`;
-				dataNote.textContent = "Back up or replace the saved course and exam choices for this Neptun domain.";
-				container.appendChild(dataNote);
-				const dataActions = document.createElement("div");
-				dataActions.style.cssText = "display: flex; gap: 6px;";
-				container.appendChild(dataActions);
-				const dataStatus = document.createElement("div");
-				dataStatus.id = "npu-saved-choices-status";
-				dataStatus.setAttribute("aria-live", "polite");
-				dataStatus.style.cssText = `font-size: 10px; color: ${COLORS.textMuted}; margin-top: 6px; min-height: 14px;`;
-				container.appendChild(dataStatus);
-				async function runDataAction(button, pendingLabel, action) {
-					const originalLabel = button.textContent ?? "";
-					const actionButtons = Array.from(dataActions.querySelectorAll("button"));
-					for (const actionButton of actionButtons) {
-						actionButton.disabled = true;
-						actionButton.style.opacity = "0.7";
-					}
-					button.textContent = pendingLabel;
-					dataStatus.textContent = "";
+			renderSwatches();
+			container.append(sectionLabel("Appearance"), card([row("Neptun theme", themeSwitch.root), row(swatches)]));
+			const onExport = rushCallbacks?.onExportSavedChoices;
+			const onImport = rushCallbacks?.onImportSavedChoices;
+			if (onExport || onImport) {
+				const actions = el("div", { class: "npu-inline" });
+				const status = el("div", {
+					id: "npu-saved-choices-status",
+					class: "npu-footnote"
+				});
+				status.setAttribute("aria-live", "polite");
+				async function runDataAction(target, pendingLabel, action) {
+					const originalLabel = target.textContent ?? "";
+					const buttons = Array.from(actions.querySelectorAll("button"));
+					buttons.forEach((b) => b.disabled = true);
+					target.textContent = pendingLabel;
+					status.textContent = "";
+					status.className = "npu-footnote";
 					try {
 						const message = await action();
 						if (message) {
-							dataStatus.style.color = COLORS.green;
-							dataStatus.textContent = message;
+							status.classList.add("npu-text-ok");
+							status.textContent = message;
 						}
 					} catch (err) {
-						dataStatus.style.color = COLORS.red;
-						dataStatus.textContent = err instanceof Error ? err.message : String(err);
+						status.classList.add("npu-text-error");
+						status.textContent = err instanceof Error ? err.message : String(err);
 					} finally {
-						for (const actionButton of actionButtons) {
-							actionButton.disabled = false;
-							actionButton.style.opacity = "1";
-						}
-						button.textContent = originalLabel;
+						buttons.forEach((b) => b.disabled = false);
+						target.textContent = originalLabel;
 					}
 				}
-				const dataButtonStyle = `flex: 1; padding: 5px 8px; background: transparent; color: ${COLORS.text}; border: 1px solid ${COLORS.border}; border-radius: 4px; cursor: pointer; font-size: 11px;`;
-				if (rushCallbacks.onExportSavedChoices) {
-					const exportBtn = document.createElement("button");
-					exportBtn.id = "npu-export-saved-choices";
-					exportBtn.type = "button";
-					exportBtn.style.cssText = dataButtonStyle;
-					exportBtn.textContent = "Export JSON";
+				if (onExport) {
+					const exportBtn = button("Export JSON", {
+						id: "npu-export-saved-choices",
+						small: true
+					});
 					exportBtn.addEventListener("click", () => {
-						runDataAction(exportBtn, "Exporting...", rushCallbacks.onExportSavedChoices).catch(() => void 0);
+						runDataAction(exportBtn, "Exporting…", onExport).catch(() => void 0);
 					});
-					dataActions.appendChild(exportBtn);
+					actions.appendChild(exportBtn);
 				}
-				if (rushCallbacks.onImportSavedChoices) {
-					const importBtn = document.createElement("button");
-					importBtn.id = "npu-import-saved-choices";
-					importBtn.type = "button";
-					importBtn.style.cssText = dataButtonStyle;
-					importBtn.textContent = "Import JSON";
+				if (onImport) {
+					const importBtn = button("Import JSON", {
+						id: "npu-import-saved-choices",
+						small: true
+					});
 					importBtn.addEventListener("click", () => {
-						runDataAction(importBtn, "Importing...", rushCallbacks.onImportSavedChoices).catch(() => void 0);
+						runDataAction(importBtn, "Importing…", onImport).catch(() => void 0);
 					});
-					dataActions.appendChild(importBtn);
+					actions.appendChild(importBtn);
 				}
+				container.append(sectionLabel("Saved choices"), card([
+					footnote("Back up or replace the saved course and exam choices for this Neptun domain."),
+					actions,
+					status
+				], {
+					padded: true,
+					class: "npu-stack"
+				}));
 			}
-			const legalHeader = document.createElement("div");
-			legalHeader.style.cssText = `color: ${COLORS.accent}; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 16px; margin-bottom: 10px; padding-top: 12px; border-top: 1px solid ${COLORS.border};`;
-			legalHeader.textContent = "Consent";
-			container.appendChild(legalHeader);
-			const resetBtn = document.createElement("button");
-			resetBtn.style.cssText = `padding: 5px 12px; background: transparent; color: ${COLORS.red}; border: 1px solid ${COLORS.red}; border-radius: 4px; cursor: pointer; font-size: 11px;`;
-			resetBtn.textContent = "Show Consent Again";
-			resetBtn.addEventListener("click", async () => {
+			const resetBtn = button("Show Consent Again", {
+				variant: "danger",
+				small: true
+			});
+			resetBtn.addEventListener("click", () => {
 				rushCallbacks?.onConsentReset?.();
 				resetBtn.textContent = "Consent will show again";
-				resetBtn.style.color = COLORS.green;
-				resetBtn.style.borderColor = COLORS.green;
+				resetBtn.disabled = true;
 				setTimeout(() => {
 					resetBtn.textContent = "Show Consent Again";
-					resetBtn.style.color = COLORS.red;
-					resetBtn.style.borderColor = COLORS.red;
+					resetBtn.disabled = false;
 				}, 2e3);
 			});
-			container.appendChild(resetBtn);
-			const resetNote = document.createElement("div");
-			resetNote.style.cssText = `font-size: 10px; color: #666; margin-top: 4px;`;
-			resetNote.textContent = "The consent prompt appears on the next page load";
-			container.appendChild(resetNote);
+			container.append(sectionLabel("Consent"), card([resetBtn, footnote("The consent prompt appears on the next page load.")], {
+				padded: true,
+				class: "npu-stack"
+			}));
 		}
 		function notifyThemeChange() {
 			const copy = { ...themeSettings };
 			for (const cb of themeChangeCallbacks) cb(copy);
 			rushCallbacks?.onThemeChange?.(copy);
 		}
-		function toggleSettings() {
-			settingsVisible = !settingsVisible;
-			if (normalContent) normalContent.style.display = settingsVisible ? "none" : "block";
-			if (settingsContainer) settingsContainer.style.display = settingsVisible ? "block" : "none";
-			if (titleSpanRef) titleSpanRef.textContent = settingsVisible ? "⚙ Settings" : "Neptun PowerUp!";
+		function showSettings(visible) {
+			settingsVisible = visible;
+			normalContent.hidden = visible;
+			settingsContainer.hidden = !visible;
+			titleEl.textContent = visible ? "Settings" : TITLE;
+			gearBtn.textContent = visible ? "‹" : "⚙";
+			gearBtn.title = visible ? "Back" : "Settings";
 		}
-		function dotColor() {
-			if (isFlashing) return COLORS.red;
+		function sessionDotState() {
+			if (isFlashing) return "error";
 			switch (sessionState) {
-				case "active": return COLORS.green;
-				case "expiring": return COLORS.yellow;
-				case "expired": return COLORS.red;
-				case "refreshing": return COLORS.yellow;
+				case "active": return "ok";
+				case "expired": return "error";
+				default: return "warn";
 			}
 		}
-		function updateDots() {
-			const color = dotColor();
-			if (badgeDot) badgeDot.style.background = color;
-			if (headerDot) headerDot.style.background = color;
-			if (badge) {
-				if (courseRushOn || examRushOn) badge.style.animation = "npu-pulse 2s ease-in-out infinite";
-				else badge.style.animation = "";
-			}
+		function renderIndicators() {
+			const state = sessionDotState();
+			setDot(badgeDot, state);
+			setDot(headerDot, state);
+			badge.classList.toggle("is-armed", courseRushOn || examRushOn);
 		}
 		function renderSessionLine() {
-			if (!sessionLine) return;
+			sessionValue.className = "npu-row-value";
 			switch (sessionState) {
 				case "active":
-					sessionLine.textContent = sessionRemainingMs > 0 ? `Session: ${formatCountdown(sessionRemainingMs)}` : "Session: active";
-					sessionLine.style.color = COLORS.text;
+					sessionValue.textContent = sessionRemainingMs > 0 ? formatCountdown(sessionRemainingMs) : "Active";
 					break;
 				case "expiring":
-					sessionLine.textContent = `Session: ${formatCountdown(sessionRemainingMs)} (expiring)`;
-					sessionLine.style.color = COLORS.yellow;
+					sessionValue.textContent = `${formatCountdown(sessionRemainingMs)} · expiring`;
+					sessionValue.classList.add("npu-text-warn");
 					break;
 				case "expired":
-					sessionLine.textContent = "Session expired";
-					sessionLine.style.color = COLORS.red;
+					sessionValue.textContent = "Expired";
+					sessionValue.classList.add("npu-text-error");
 					break;
 				case "refreshing":
-					sessionLine.textContent = "Session: refreshing...";
-					sessionLine.style.color = COLORS.yellow;
+					sessionValue.textContent = "Refreshing…";
+					sessionValue.classList.add("npu-text-warn");
 			}
 		}
 		function renderMessages() {
-			if (!messageList) return;
-			while (messageList.firstChild) messageList.removeChild(messageList.firstChild);
-			if (messages.length === 0) return;
-			for (const entry of messages) {
-				const row = document.createElement("div");
-				row.style.cssText = `
-        font-size: 11px;
-        padding: 2px 0;
-        display: flex;
-        gap: 6px;
-        align-items: baseline;
-      `;
-				const icon = document.createElement("span");
-				icon.textContent = levelIcon(entry.level);
-				icon.style.color = levelColor(entry.level);
-				icon.style.flexShrink = "0";
-				row.appendChild(icon);
-				const text = document.createElement("span");
-				text.style.cssText = `flex: 1; word-break: break-word;`;
-				text.textContent = entry.text;
-				row.appendChild(text);
-				const time = document.createElement("span");
-				time.style.cssText = `
-        color: ${COLORS.textMuted};
-        font-size: 10px;
-        flex-shrink: 0;
-      `;
-				time.textContent = entry.time;
-				row.appendChild(time);
-				messageList.appendChild(row);
-			}
+			clearChildren(messageList);
+			activitySection.hidden = messages.length === 0;
+			for (const entry of messages) messageList.appendChild(el("div", { class: "npu-row" }, [
+				el("span", {
+					class: `npu-activity-icon${entry.level === "info" ? "" : ` is-${entry.level}`}`,
+					text: LEVEL_GLYPH[entry.level]
+				}),
+				el("span", {
+					class: "npu-activity-text",
+					text: entry.text
+				}),
+				el("span", {
+					class: "npu-activity-time",
+					text: entry.time
+				})
+			]));
 		}
 		function setVersionWarning(warning) {
-			if (!versionWarningSection) return;
-			while (versionWarningSection.firstChild) versionWarningSection.removeChild(versionWarningSection.firstChild);
-			if (!warning) {
-				versionWarningSection.style.display = "none";
-				return;
-			}
-			versionWarningSection.style.display = "block";
-			const title = document.createElement("div");
-			title.style.cssText = `font-size: 12px; font-weight: 700; color: ${COLORS.yellow}; margin-bottom: 4px;`;
-			title.textContent = warning.title;
-			versionWarningSection.appendChild(title);
-			const detail = document.createElement("div");
-			detail.style.cssText = `font-size: 11px; color: ${COLORS.text}; margin-bottom: 6px;`;
-			detail.textContent = warning.detail;
-			versionWarningSection.appendChild(detail);
-			const versions = document.createElement("div");
-			versions.style.cssText = `font-size: 10px; color: ${COLORS.textMuted}; line-height: 1.4; margin-bottom: 8px; word-break: break-word;`;
-			versions.textContent = warning.previous ? `Previous: ${warning.previous} | Current: ${warning.current}` : `Current: ${warning.current}`;
-			versionWarningSection.appendChild(versions);
-			const action = document.createElement("button");
-			action.type = "button";
-			action.style.cssText = `padding: 5px 10px; background: ${COLORS.yellow}; color: #1a1a2e; border: 0; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: 600;`;
-			action.textContent = warning.actionLabel;
+			clearChildren(versionWarningSection);
+			versionWarningSection.hidden = !warning;
+			if (!warning) return;
+			const action = button(warning.actionLabel, {
+				variant: "warning",
+				small: true
+			});
 			action.addEventListener("click", async () => {
-				action.setAttribute("disabled", "true");
-				action.style.opacity = "0.7";
+				action.disabled = true;
 				await warning.onAction();
 			});
-			versionWarningSection.appendChild(action);
+			const versions = warning.previous ? `Previous: ${warning.previous} | Current: ${warning.current}` : `Current: ${warning.current}`;
+			versionWarningSection.appendChild(card([el("div", { class: "npu-split" }, [el("div", {
+				class: "npu-row-title",
+				title: versions
+			}, [el("div", {
+				class: "npu-text-strong",
+				text: warning.title
+			}), footnote(warning.detail)]), action])], {
+				padded: true,
+				class: "is-warning"
+			}));
 		}
 		function startCountdown() {
 			stopCountdown();
 			countdownTimer = setInterval(() => {
-				if (sessionState === "active" || sessionState === "expiring") {
-					sessionRemainingMs = Math.max(0, sessionRemainingMs - 1e3);
-					if (sessionRemainingMs <= 6e4 && sessionState === "active") {
-						sessionState = "expiring";
-						updateDots();
-					}
-					if (sessionRemainingMs <= 0) {
-						sessionState = "expired";
-						updateDots();
-					}
-					renderSessionLine();
-				}
+				if (sessionState !== "active" && sessionState !== "expiring") return;
+				sessionRemainingMs = Math.max(0, sessionRemainingMs - 1e3);
+				if (sessionRemainingMs <= 6e4 && sessionState === "active") sessionState = "expiring";
+				if (sessionRemainingMs <= 0) sessionState = "expired";
+				renderIndicators();
+				renderSessionLine();
 			}, 1e3);
 		}
 		function stopCountdown() {
-			if (countdownTimer !== null) {
-				clearInterval(countdownTimer);
-				countdownTimer = null;
-			}
+			if (countdownTimer !== null) clearInterval(countdownTimer);
+			countdownTimer = null;
 		}
 		function flashBadge() {
 			if (isFlashing) return;
 			isFlashing = true;
-			updateDots();
+			renderIndicators();
 			if (flashTimer) clearTimeout(flashTimer);
 			flashTimer = setTimeout(() => {
 				isFlashing = false;
-				updateDots();
 				flashTimer = null;
-			}, 3e3);
+				renderIndicators();
+			}, FLASH_MS);
 		}
 		function setSessionStatus(state, remainingMs) {
 			sessionState = state;
 			if (remainingMs !== void 0) sessionRemainingMs = remainingMs;
-			updateDots();
+			renderIndicators();
 			renderSessionLine();
 			if ((state === "active" || state === "expiring") && sessionRemainingMs > 0) startCountdown();
 		}
 		function addMessage(level, text) {
-			const entry = {
+			messages.unshift({
 				level,
 				text,
 				time: formatTime(new Date())
-			};
-			messages.unshift(entry);
+			});
 			if (messages.length > MAX_MESSAGES) messages.pop();
 			renderMessages();
-			if (level === "error" || level === "warn") flashBadge();
-		}
-		function setModuleContent(text) {
-			if (!moduleSection) return;
-			moduleSection.textContent = text;
+			if (level !== "info") flashBadge();
 		}
 		function setModuleContentElement(element) {
-			if (!moduleSection) return;
-			if (settingsVisible) {
-				settingsVisible = false;
-				if (normalContent) normalContent.style.display = "block";
-				if (settingsContainer) settingsContainer.style.display = "none";
-				if (titleSpanRef) titleSpanRef.textContent = "Neptun PowerUp!";
-			}
-			while (moduleSection.firstChild) moduleSection.removeChild(moduleSection.firstChild);
+			if (settingsVisible) showSettings(false);
+			clearChildren(moduleSection);
 			moduleSection.appendChild(element);
 		}
 		function expand() {
 			if (expanded) return;
 			expanded = true;
-			if (badge) badge.style.display = "none";
-			if (panel) panel.style.display = "flex";
+			badge.hidden = true;
+			panel.hidden = false;
 		}
 		function collapse() {
 			if (!expanded) return;
 			expanded = false;
-			if (settingsVisible) {
-				settingsVisible = false;
-				if (normalContent) normalContent.style.display = "block";
-				if (settingsContainer) settingsContainer.style.display = "none";
-				if (titleSpanRef) titleSpanRef.textContent = "Neptun PowerUp!";
-			}
-			if (badge) badge.style.display = "flex";
-			if (panel) panel.style.display = "none";
+			if (settingsVisible) showSettings(false);
+			badge.hidden = false;
+			panel.hidden = true;
 		}
 		function toggle() {
 			if (expanded) collapse();
 			else expand();
 		}
-		function isExpandedFn() {
-			return expanded;
-		}
-		function getCourseRushMode() {
-			return courseRushOn;
-		}
-		async function setCourseRushModeValue(on) {
+		async function setCourseRushMode(on) {
 			if (courseRushOn === on) return;
 			courseRushOn = on;
-			if (courseRushToggle) courseRushToggle.checked = on;
-			updateDots();
+			courseSwitch.input.checked = on;
+			renderIndicators();
 			await rushCallbacks?.onCourseRushChange(on);
 		}
-		function getExamRushMode() {
-			return examRushOn;
-		}
-		async function setExamRushModeValue(on) {
+		async function setExamRushMode(on) {
 			if (examRushOn === on) return;
 			examRushOn = on;
-			if (examRushToggle) examRushToggle.checked = on;
-			updateDots();
+			examSwitch.input.checked = on;
+			renderIndicators();
 			await rushCallbacks?.onExamRushChange(on);
 		}
 		function dispose() {
 			stopCountdown();
-			if (flashTimer) {
-				clearTimeout(flashTimer);
-				flashTimer = null;
-			}
+			if (flashTimer) clearTimeout(flashTimer);
+			flashTimer = null;
 			for (const unsub of unsubs) unsub();
 			unsubs.length = 0;
 			themeChangeCallbacks.length = 0;
 			root?.remove();
 			root = null;
-			badge = null;
-			badgeDot = null;
-			panel = null;
-			headerDot = null;
-			sessionLine = null;
-			messageList = null;
-			versionWarningSection = null;
-			moduleSection = null;
-			minimizeBtn = null;
-			courseRushToggle = null;
-			examRushToggle = null;
-			gearBtn = null;
-			settingsContainer = null;
-			normalContent = null;
-			titleSpanRef = null;
 		}
 		function subscribe() {
 			unsubs.push(bus.on("token:acquired", (payload) => {
-				const refreshRemaining = payload.refreshExpiresAt ? Math.max(0, payload.refreshExpiresAt - Date.now()) : 0;
-				if (refreshRemaining > 0) setSessionStatus("active", refreshRemaining);
-				else setSessionStatus("active", 0);
-			}));
-			unsubs.push(bus.on("token:expiring", (payload) => {
-				setSessionStatus("expiring", payload.remainingMs);
-			}));
-			unsubs.push(bus.on("token:expired", () => {
-				setSessionStatus("expired");
-			}));
-			unsubs.push(bus.on("page:changed", (payload) => {
-				if (payload.path.includes("/login") || payload.path.includes("/subjects/registration")) expand();
-				if (moduleSection) while (moduleSection.firstChild) moduleSection.removeChild(moduleSection.firstChild);
-			}));
-			unsubs.push(bus.on("module:error", (payload) => {
+				setSessionStatus("active", payload.refreshExpiresAt ? Math.max(0, payload.refreshExpiresAt - Date.now()) : 0);
+			}), bus.on("token:expiring", (payload) => setSessionStatus("expiring", payload.remainingMs)), bus.on("token:expired", () => setSessionStatus("expired")), bus.on("page:changed", (payload) => {
+				if (isAutoExpandPath(payload.path)) expand();
+				clearChildren(moduleSection);
+			}), bus.on("module:error", (payload) => {
 				const errMsg = payload.error instanceof Error ? payload.error.message : String(payload.error);
 				addMessage("error", `[${payload.moduleId}] ${errMsg}`);
 			}));
 		}
-		function autoExpandOnLoad() {
-			const path = window.location.pathname;
-			if (path.includes("/login") || path.includes("/subjects/registration")) expand();
-		}
-		build();
+		renderIndicators();
+		mount();
 		subscribe();
-		autoExpandOnLoad();
+		if (isAutoExpandPath(window.location.pathname)) expand();
 		return {
 			setSessionStatus,
 			addMessage,
 			setVersionWarning,
-			setModuleContent,
 			setModuleContentElement,
 			expand,
 			collapse,
 			toggle,
-			isExpanded: isExpandedFn,
-			getCourseRushMode,
-			setCourseRushMode: setCourseRushModeValue,
-			getExamRushMode,
-			setExamRushMode: setExamRushModeValue,
+			isExpanded: () => expanded,
+			getCourseRushMode: () => courseRushOn,
+			setCourseRushMode,
+			getExamRushMode: () => examRushOn,
+			setExamRushMode,
 			getThemeSettings: () => ({ ...themeSettings }),
-			setThemeSettings: (settings) => {
-				themeSettings = { ...settings };
-			},
 			onThemeSettingsChange: (cb) => {
 				themeChangeCallbacks.push(cb);
 				return () => {
@@ -1261,17 +1281,6 @@ mat-expansion-panel {
 			dispose
 		};
 	}
-	var KNOWN_ENDPOINTS = {
-		authenticate: "Account/Authenticate",
-		getNewTokens: "Account/GetNewTokens",
-		outerLogin: "Account/OuterLogin",
-		environmentData: "General/EnvironmentData",
-		unreadMessages: "Message/GetUnreadedMessagesCount",
-		upcomingEvents: "Dashboard/GetUpcomingEvents",
-		schedulableSubjects: "SubjectApplication/SchedulableSubjects",
-		subjectCourses: "SubjectApplication/GetSubjectsCourses",
-		subjectSignin: "SubjectApplication/SubjectSignin"
-	};
 	var SESSION_STORAGE_KEYS = {
 		accessToken: "access_token",
 		accessTokenExpiration: "access_token_expiration_date",
@@ -1460,7 +1469,6 @@ mat-expansion-panel {
 	function extractPath(url) {
 		return new URL(url).pathname;
 	}
-	KNOWN_ENDPOINTS.authenticate, KNOWN_ENDPOINTS.getNewTokens;
 	function observeRouteChanges(bus) {
 		let lastPath = window.location.pathname;
 		function checkAndEmit() {
@@ -1506,7 +1514,7 @@ mat-expansion-panel {
 		}
 		return null;
 	}
-	function formatRemaining(ms) {
+	function formatRemaining$1(ms) {
 		return Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 1e3)}s` : "unknown";
 	}
 	var ACCESS_REFRESH_BUFFER_MS = 3e4;
@@ -1527,9 +1535,6 @@ mat-expansion-panel {
 	var unsubscribe = null;
 	var visibilityHandler = null;
 	var sessionModalObserver = null;
-	function normalizeMatchText(text) {
-		return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-	}
 	function getExistingTokenPayload() {
 		try {
 			const accessToken = sessionStorage.getItem(SESSION_STORAGE_KEYS.accessToken);
@@ -1672,7 +1677,7 @@ mat-expansion-panel {
 			if (keepAliveInFlight) return;
 			if (!hasStoredAccessToken()) return;
 			const decision = getRefreshDecision();
-			api$3.logger.info(`[session-debug] watchdog tick: access=${formatRemaining(decision.accessRemainingMs)}, session=${formatRemaining(decision.sessionRemainingMs)}, accessBuffer=30s, sessionBuffer=150s`);
+			api$3.logger.info(`[session-debug] watchdog tick: access=${formatRemaining$1(decision.accessRemainingMs)}, session=${formatRemaining$1(decision.sessionRemainingMs)}, accessBuffer=30s, sessionBuffer=150s`);
 			if (currentRefreshExpiresAt > 0 && decision.sessionRemainingMs <= 0) {
 				api$3.logger.warn("[session-debug] refresh token expired, session lost");
 				emitTokenExpired();
@@ -1697,7 +1702,7 @@ mat-expansion-panel {
 				emitTokenExpired();
 				return;
 			}
-			api$3.logger.info(`[session-debug] activity pulse: access=${formatRemaining(decision.accessRemainingMs)}, session=${formatRemaining(decision.sessionRemainingMs)}`);
+			api$3.logger.info(`[session-debug] activity pulse: access=${formatRemaining$1(decision.accessRemainingMs)}, session=${formatRemaining$1(decision.sessionRemainingMs)}`);
 			requestNeptunNativeRefresh();
 		}, ACTIVITY_PULSE_INTERVAL_MS);
 	}
@@ -1725,7 +1730,7 @@ mat-expansion-panel {
 			remainingMs: visibleRemainingMs
 		});
 		api$3.statusPanel.setSessionStatus("refreshing");
-		api$3.logger.info(`[session-debug] requesting native Neptun refresh (${reason}) with access=${formatRemaining(accessRemainingMs)}, session=${formatRemaining(sessionRemainingMs)}`);
+		api$3.logger.info(`[session-debug] requesting native Neptun refresh (${reason}) with access=${formatRemaining$1(accessRemainingMs)}, session=${formatRemaining$1(sessionRemainingMs)}`);
 		requestNeptunNativeRefresh();
 		nativeRefreshSettleTimer = setTimeout(() => {
 			nativeRefreshSettleTimer = null;
@@ -1795,14 +1800,14 @@ mat-expansion-panel {
 		api$3?.logger.info(`[session-debug] initialize: recovered existing token with ${Math.round((payload.expiresAt - Date.now()) / 1e3)}s remaining`);
 		onTokenAcquired(payload);
 	}
-	function onVisibilityChange() {
+	function onVisibilityChange$1() {
 		try {
 			api$3?.logger.info(`[session-debug] onVisibilityChange: state="${document.visibilityState}"`);
 			if (document.visibilityState !== "visible") return;
 			if (!currentExpiresAt || !api$3) return;
 			if (keepAliveInFlight) return;
 			const decision = getRefreshDecision();
-			api$3.logger.info(`[session-debug] onVisibilityChange: tab visible, access=${formatRemaining(decision.accessRemainingMs)}, session=${formatRemaining(decision.sessionRemainingMs)}, accessBuffer=30s, sessionBuffer=150s`);
+			api$3.logger.info(`[session-debug] onVisibilityChange: tab visible, access=${formatRemaining$1(decision.accessRemainingMs)}, session=${formatRemaining$1(decision.sessionRemainingMs)}, accessBuffer=30s, sessionBuffer=150s`);
 			if (decision.shouldRefresh && decision.reason) {
 				api$3.logger.info(`[session-debug] onVisibilityChange: ${decision.reason} near expiry, triggering keep-alive immediately`);
 				triggerKeepAlive(decision.reason);
@@ -1817,8 +1822,8 @@ mat-expansion-panel {
 			const overlayButtons = document.querySelectorAll(".cdk-overlay-container button, .mat-mdc-dialog-container button");
 			for (const btn of Array.from(overlayButtons)) {
 				const rawText = (btn.textContent ?? "").trim();
-				const text = normalizeMatchText(rawText);
-				const dialogText = normalizeMatchText(btn.closest(".cdk-overlay-pane, .mat-mdc-dialog-container")?.textContent ?? "");
+				const text = normalizeText$1(rawText);
+				const dialogText = normalizeText$1(btn.closest(".cdk-overlay-pane, .mat-mdc-dialog-container")?.textContent ?? "");
 				const isSessionDialog = (dialogText.includes("session") || dialogText.includes("munkamenet")) && (dialogText.includes("lejar") || dialogText.includes("expir") || dialogText.includes("timeout") || dialogText.includes("idotullepes") || dialogText.includes("kijelentkezes") || /\d+\s*(perc|sec|mp|masodperc)/.test(dialogText));
 				const isExtendButton = text === "ok" || text === "igen" || text.includes("extend") || text.includes("meghosszabbit") || text.includes("folytat") || text.includes("marad");
 				if (isSessionDialog && isExtendButton) {
@@ -1844,7 +1849,7 @@ mat-expansion-panel {
 		initialize(moduleApi) {
 			api$3 = moduleApi;
 			unsubscribe = api$3.bus.on("token:acquired", onTokenAcquired);
-			visibilityHandler = onVisibilityChange;
+			visibilityHandler = onVisibilityChange$1;
 			document.addEventListener("visibilitychange", visibilityHandler);
 			suppressSessionTimeoutModals();
 			hydrateFromSessionStorage();
@@ -1897,7 +1902,6 @@ mat-expansion-panel {
 	var STORAGE_KEY$2 = "courseSelections";
 	var api$2 = null;
 	var isEnrolling = false;
-	var routeUnsub = null;
 	function getApi$1() {
 		return api$2;
 	}
@@ -1909,12 +1913,6 @@ mat-expansion-panel {
 	}
 	function setIsEnrolling(value) {
 		isEnrolling = value;
-	}
-	function getRouteUnsub() {
-		return routeUnsub;
-	}
-	function setRouteUnsub(value) {
-		routeUnsub = value;
 	}
 	async function loadSelections() {
 		const api = getApi$1();
@@ -2089,13 +2087,11 @@ mat-expansion-panel {
 			setTimeout(() => settle(null), timeoutMs);
 		});
 	}
+	var SCHEDULABLE_SUBJECTS_ENDPOINT = "SubjectApplication/SchedulableSubjects";
 	var AUTO_SEARCH_TIMEOUT_MS = 2e4;
 	var AUTO_SEARCH_POLL_MS = 250;
 	var AUTO_SEARCH_STABLE_MS = 500;
 	var SEARCH_RESULT_SETTLE_GRACE_MS = 2e3;
-	function normalizeButtonText$1(text) {
-		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
-	}
 	var SEARCH_BUTTON_PATTERNS = [
 		"targy keres",
 		"search subject",
@@ -2166,17 +2162,17 @@ mat-expansion-panel {
 		return candidates;
 	}
 	function isSearchButtonText(text) {
-		const normalized = normalizeButtonText$1(text);
+		const normalized = normalizeText$1(text);
 		return SEARCH_BUTTON_PATTERNS.some((pattern) => normalized.includes(pattern));
 	}
 	function isEnrollButtonText(text) {
-		const normalized = normalizeButtonText$1(text);
+		const normalized = normalizeText$1(text);
 		return ENROLL_BUTTON_PATTERNS.some((pattern) => normalized.includes(pattern));
 	}
 	function findSearchButton() {
 		return Array.from(document.querySelectorAll("button")).find((btn) => isSearchButtonText(btn.textContent ?? "")) ?? null;
 	}
-	function isButtonInteractable$1(button) {
+	function isButtonInteractable(button) {
 		if (!button.isConnected) return false;
 		if (button.hasAttribute("disabled")) return false;
 		const htmlButton = button;
@@ -2348,7 +2344,7 @@ mat-expansion-panel {
 			}
 			const searchBtn = findSearchButton();
 			if (searchBtn) {
-				const interactable = isButtonInteractable$1(searchBtn);
+				const interactable = isButtonInteractable(searchBtn);
 				const candidateState = JSON.stringify({
 					...describeButton(searchBtn),
 					interactable
@@ -2411,7 +2407,7 @@ mat-expansion-panel {
 			allowAutoClick,
 			snapshot: getAutoSearchSnapshot()
 		});
-		const requestPromise = waitForRequestComplete(KNOWN_ENDPOINTS.schedulableSubjects, timeoutMs, searchStartedAtMs);
+		const requestPromise = waitForRequestComplete(SCHEDULABLE_SUBJECTS_ENDPOINT, timeoutMs, searchStartedAtMs);
 		const requestTracker = {
 			current: null,
 			completedAtMs: null
@@ -2470,7 +2466,7 @@ mat-expansion-panel {
 			const idleMs = Date.now() - lastMutationAt;
 			const searchBtn = findSearchButton();
 			if (searchBtn) {
-				const interactable = isButtonInteractable$1(searchBtn);
+				const interactable = isButtonInteractable(searchBtn);
 				const candidateState = JSON.stringify({
 					...describeButton(searchBtn),
 					interactable
@@ -2514,7 +2510,7 @@ mat-expansion-panel {
 						requestStatus: settledRequest.status
 					};
 				}
-				const interactable = searchBtn ? isButtonInteractable$1(searchBtn) : false;
+				const interactable = searchBtn ? isButtonInteractable(searchBtn) : false;
 				if (idleMs >= AUTO_SEARCH_STABLE_MS && requestSettledForMs >= SEARCH_RESULT_SETTLE_GRACE_MS && (interactable || searchBtn === null)) {
 					observer?.disconnect();
 					api?.logger.info("[dom-debug] waitForSubjectListing: search settled without subject panels", {
@@ -2850,6 +2846,63 @@ mat-expansion-panel {
 			}
 		};
 	}
+	var RUSH_PATHS = {
+		course: "subjects/registration",
+		exam: "exams/overview/registration"
+	};
+	var REDIRECT_COUNT_KEY = "npu:rushRedirectCount";
+	var MAX_REDIRECTS = 2;
+	function hasAccessToken() {
+		try {
+			return Boolean(sessionStorage.getItem(SESSION_STORAGE_KEYS.accessToken));
+		} catch {
+			return false;
+		}
+	}
+	function getPortalPrefix(pathname = window.location.pathname) {
+		return pathname.split("/")[1] || "hallgatoi";
+	}
+	function buildRushUrl(kind, pathname, origin) {
+		return `${origin}/${getPortalPrefix(pathname)}/${RUSH_PATHS[kind]}`;
+	}
+	function isOnRushPage(kind, path) {
+		return path.includes(`/${RUSH_PATHS[kind]}`);
+	}
+	function isOnLoginPage(path) {
+		return path.endsWith("/login") || path === "/login";
+	}
+	function readRedirectCount() {
+		try {
+			const raw = sessionStorage.getItem(REDIRECT_COUNT_KEY);
+			const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
+			return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+		} catch {
+			return 0;
+		}
+	}
+	function noteRedirect() {
+		try {
+			sessionStorage.setItem(REDIRECT_COUNT_KEY, String(readRedirectCount() + 1));
+		} catch {}
+	}
+	function clearRedirectBudget() {
+		try {
+			sessionStorage.removeItem(REDIRECT_COUNT_KEY);
+		} catch {}
+	}
+	function decideRushRedirect(kind, path, authenticated, redirectCount = readRedirectCount(), origin = window.location.origin) {
+		if (isOnRushPage(kind, path)) return { action: "already-there" };
+		if (!authenticated || isOnLoginPage(path)) return { action: "wait-for-login" };
+		if (redirectCount >= MAX_REDIRECTS) return { action: "budget-exhausted" };
+		return {
+			action: "navigate",
+			url: buildRushUrl(kind, path, origin)
+		};
+	}
+	function performRushRedirect(url) {
+		noteRedirect();
+		window.location.href = url;
+	}
 	var PLANNED_SUBJECTS_ENDPOINT = "SubjectApplication/ScheduledSubjectsWithScheduledCourses";
 	var WARNING_MODAL_STATES_ENDPOINT = "ContextUserProfile/GetSubjectSigninWarningModalsStates";
 	function readAccessToken() {
@@ -2867,8 +2920,7 @@ mat-expansion-panel {
 				if (marker !== -1) return entry.slice(0, marker + 5);
 			}
 		} catch {}
-		const prefix = window.location.pathname.split("/")[1] || "hallgatoi";
-		return `${window.location.origin}/${prefix}/api/`;
+		return `${window.location.origin}/${getPortalPrefix()}/api/`;
 	}
 	function resolveTermId() {
 		let latest = null;
@@ -3030,9 +3082,6 @@ mat-expansion-panel {
 	var PLANNER_TOGGLE_SELECTOR = "button.timetable-planner__toggle-button";
 	var PLANNER_VIEW_SELECT_ID = "timetable-planner-view-typeSelect";
 	var PLANNER_SUBJECT_CONTAINER_ID_PREFIX = "signed-and-scheduled-subjects";
-	function normalizeText$1(text) {
-		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
-	}
 	function isListViewText(text) {
 		const normalized = normalizeText$1(text);
 		return normalized.includes("lista nezet") || normalized.includes("list view");
@@ -3423,6 +3472,72 @@ mat-expansion-panel {
 		toggle.click();
 		return true;
 	}
+	var NOTIFICATION_SELECTOR = [
+		"neptun-push-notifications",
+		".push-notifications-wrapper",
+		".push-notifications",
+		".cdk-overlay-pane",
+		"[role=\"status\"]",
+		"[role=\"alert\"]",
+		"[aria-live=\"polite\"]",
+		"[aria-live=\"assertive\"]"
+	].join(", ");
+	var NOTIFICATION_ITEM_SELECTOR = "neptun-push-notification-item";
+	var SEPARATOR = " | ";
+	function readText(element) {
+		return (element.textContent ?? "").replace(/\s+/g, " ").trim();
+	}
+	function readNotificationTexts(options = {}) {
+		const { root = document, exclude } = options;
+		const available = (element) => isElementAvailable(element) && !exclude?.(element);
+		const items = Array.from(root.querySelectorAll(NOTIFICATION_ITEM_SELECTOR)).filter(available).map(readText).filter(Boolean);
+		if (items.length > 0) return items;
+		const texts = Array.from(root.querySelectorAll(NOTIFICATION_SELECTOR)).filter(available).map(readText).filter(Boolean);
+		const unique = Array.from(new Set(texts));
+		return unique.filter((text) => !unique.some((other) => other !== text && other.includes(text)));
+	}
+	function readNotificationState(options = {}) {
+		return readNotificationTexts(options).join(SEPARATOR);
+	}
+	function countOccurrences(haystack, needle) {
+		if (!needle) return 0;
+		let count = 0;
+		let index = haystack.indexOf(needle);
+		while (index !== -1) {
+			count++;
+			index = haystack.indexOf(needle, index + needle.length);
+		}
+		return count;
+	}
+	function countMarkerOccurrences(text, markers) {
+		const normalized = normalizeText$1(text);
+		return markers.reduce((total, marker) => total + countOccurrences(normalized, marker), 0);
+	}
+	function addedMarker(before, after, markers) {
+		return countMarkerOccurrences(after, markers) > countMarkerOccurrences(before, markers);
+	}
+	function trimSharedWords(before, after) {
+		const old = before.split(" ");
+		const now = after.split(" ");
+		let start = 0;
+		while (start < old.length && start < now.length && old[start] === now[start]) start++;
+		let end = 0;
+		while (end < old.length - start && end < now.length - start && old[old.length - 1 - end] === now[now.length - 1 - end]) end++;
+		return now.slice(start, now.length - end).join(" ");
+	}
+	function newNotificationText(before, after) {
+		if (!after || after === before) return null;
+		const remaining = before ? before.split(SEPARATOR) : [];
+		const added = [];
+		for (const segment of after.split(SEPARATOR)) {
+			const index = remaining.indexOf(segment);
+			if (index >= 0) remaining.splice(index, 1);
+			else added.push(segment);
+		}
+		if (added.length === 0) return null;
+		if (added.length === 1 && remaining.length === 1) return trimSharedWords(remaining[0], added[0]) || null;
+		return added.join(SEPARATOR);
+	}
 	var ENROLLMENT_ENDPOINT = "SubjectApplication/SubjectSignin";
 	var plannerEnrollmentInFlight = null;
 	function emptyResult(error) {
@@ -3449,13 +3564,10 @@ mat-expansion-panel {
 		const normalizedActual = normalizeCodes(actual);
 		return normalizedExpected.length === normalizedActual.length && normalizedExpected.every((code, index) => code === normalizedActual[index]);
 	}
-	function normalizeDialogText(text) {
-		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
-	}
 	function isEnrollmentConfirmationDialog(dialog) {
-		const text = normalizeDialogText(dialog.textContent ?? "");
+		const text = normalizeText$1(dialog.textContent ?? "");
 		if (text.includes("confirm subject registration") || text.includes("biztosan felveszi") || text.includes("targyfelvetel megerositese")) return true;
-		const buttonLabels = Array.from(dialog.querySelectorAll("button")).map((button) => normalizeDialogText(button.textContent ?? ""));
+		const buttonLabels = Array.from(dialog.querySelectorAll("button")).map((button) => normalizeText$1(button.textContent ?? ""));
 		const hasAccept = buttonLabels.some((label) => [
 			"igen",
 			"yes",
@@ -3472,19 +3584,8 @@ mat-expansion-panel {
 	function getVisibleDialogs() {
 		return Array.from(document.querySelectorAll("[role=\"dialog\"], mat-dialog-container, .mat-mdc-dialog-container")).filter((dialog) => isElementAvailable(dialog) && isEnrollmentConfirmationDialog(dialog));
 	}
-	var NOTIFICATION_SELECTOR = [
-		"neptun-push-notifications",
-		".push-notifications-wrapper",
-		".push-notifications",
-		".cdk-overlay-pane",
-		"[role=\"status\"]",
-		"[role=\"alert\"]",
-		"[aria-live=\"polite\"]",
-		"[aria-live=\"assertive\"]"
-	].join(", ");
 	function getVisibleNotificationState() {
-		const texts = Array.from(document.querySelectorAll(NOTIFICATION_SELECTOR)).filter((element) => isElementAvailable(element) && !isEnrollmentConfirmationDialog(element)).map((element) => normalizeDialogText(element.textContent ?? "")).filter(Boolean);
-		return Array.from(new Set(texts)).join("|");
+		return readNotificationState({ exclude: isEnrollmentConfirmationDialog });
 	}
 	var FAILURE_NOTIFICATION_MARKERS = [
 		"sikertelen",
@@ -3498,33 +3599,15 @@ mat-expansion-panel {
 		"no subject registration period",
 		"lejart a targyjelentkezesi idoszak"
 	];
-	async function waitForNewNotification(notificationStateBeforeClick, timeoutMs = PLANNER_TIMING.notificationSettleMs) {
-		const startedAt = Date.now();
-		while (Date.now() - startedAt < timeoutMs) {
+	async function classifyFailedRequest(status, notificationStateBeforeClick) {
+		const deadline = Date.now() + PLANNER_TIMING.notificationSettleMs;
+		while (true) {
 			const current = getVisibleNotificationState();
-			if (current && current !== notificationStateBeforeClick) return current;
+			if (addedMarker(notificationStateBeforeClick, current, RUN_FATAL_NOTIFICATION_MARKERS)) return "run-fatal";
+			if (addedMarker(notificationStateBeforeClick, current, FAILURE_NOTIFICATION_MARKERS)) return "rejected";
+			if (Date.now() >= deadline) break;
 			await delay(PLANNER_TIMING.outcomePollIntervalMs);
 		}
-		return getVisibleNotificationState();
-	}
-	function countMarkerOccurrences(text, markers) {
-		let total = 0;
-		for (const marker of markers) {
-			if (!marker) continue;
-			let index = text.indexOf(marker);
-			while (index !== -1) {
-				total++;
-				index = text.indexOf(marker, index + marker.length);
-			}
-		}
-		return total;
-	}
-	function addedMarker(before, after, markers) {
-		return countMarkerOccurrences(after, markers) > countMarkerOccurrences(before, markers);
-	}
-	function classifyFailure(status, notificationBefore, notificationAfter) {
-		if (addedMarker(notificationBefore, notificationAfter, RUN_FATAL_NOTIFICATION_MARKERS)) return "run-fatal";
-		if (addedMarker(notificationBefore, notificationAfter, FAILURE_NOTIFICATION_MARKERS)) return "rejected";
 		if (status === 429 || status === 502 || status === 503 || status === 504) return "retryable";
 		return "rejected";
 	}
@@ -3645,8 +3728,7 @@ mat-expansion-panel {
 				};
 			}
 			if (outcome.status !== null && outcome.status >= 400) {
-				const notification = await waitForNewNotification(notificationStateBeforeClick);
-				const classification = classifyFailure(outcome.status, notificationStateBeforeClick, notification);
+				const classification = await classifyFailedRequest(outcome.status, notificationStateBeforeClick);
 				diagnostics.log("target:failure-classified", {
 					targetIndex,
 					attempt,
@@ -3820,44 +3902,11 @@ mat-expansion-panel {
 		run.then(clearInFlight, clearInFlight);
 		return run;
 	}
-	var PREVIEW_STYLE_ID$1 = "npu-course-preview-style";
 	var PREVIEW_ATTRIBUTE$1 = "data-npu-course-preview";
 	var previewInFlight$1 = null;
 	var plannerPreviewInFlight = null;
 	function normalizeCode(code) {
 		return code.replace(/\s+/g, "").toUpperCase();
-	}
-	function ensurePreviewStyle$1() {
-		if (document.getElementById(PREVIEW_STYLE_ID$1)) return;
-		const style = document.createElement("style");
-		style.id = PREVIEW_STYLE_ID$1;
-		style.textContent = `
-    [${PREVIEW_ATTRIBUTE$1}="subject"] {
-      outline: 2px solid #4f8cff !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE$1}="unavailable-subject"] {
-      outline: 2px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE$1}="course"] {
-      box-shadow: inset 4px 0 0 #4f8cff !important;
-      background: rgba(79, 140, 255, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE$1}="selected-course"] {
-      box-shadow: inset 4px 0 0 #22a06b !important;
-      background: rgba(34, 160, 107, 0.14) !important;
-    }
-    [${PREVIEW_ATTRIBUTE$1}="enrollment-button"] {
-      outline: 3px solid #ffb020 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE$1}="unavailable-enrollment-button"] {
-      outline: 3px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-  `;
-		document.head.appendChild(style);
 	}
 	function findEnrollmentButton(panel) {
 		return Array.from(panel.querySelectorAll("button")).find((button) => isEnrollButtonText(button.textContent ?? "")) ?? null;
@@ -3872,7 +3921,7 @@ mat-expansion-panel {
 		const selections = await loadSelections();
 		const entries = Object.entries(selections);
 		clearCoursePreview();
-		ensurePreviewStyle$1();
+		ensureStyles();
 		const result = {
 			savedSubjects: entries.length,
 			matchedSubjects: 0,
@@ -3949,7 +3998,7 @@ mat-expansion-panel {
 	async function runPlannerPreview() {
 		const api = getApi$1();
 		clearCoursePreview();
-		ensurePreviewStyle$1();
+		ensureStyles();
 		const diagnostics = createPlannerDiagnostics("preview");
 		diagnostics.log("preview:start");
 		const snapshot = await collectPlannerSnapshot({
@@ -3999,157 +4048,118 @@ mat-expansion-panel {
 		run.then(clearInFlight, clearInFlight);
 		return run;
 	}
-	var COURSE_UI_BUILD = "3.4.0 planner-first";
+	function logged$1(label, action) {
+		return () => {
+			action().catch((err) => getApi$1()?.logger.error(`${label} failed:`, err));
+		};
+	}
+	function guardedEnroll(label, action) {
+		const run = logged$1(label, action);
+		return () => {
+			if (!getIsEnrolling()) run();
+		};
+	}
+	function renderSavedSelections(selections) {
+		return el("div", { class: "npu-card" }, Object.entries(selections).map(([subject, courses]) => {
+			const remove = el("button", {
+				class: "npu-remove",
+				text: "−",
+				title: `Remove saved courses for ${subject}`
+			});
+			remove.type = "button";
+			remove.addEventListener("click", logged$1("remove subject", () => removeSingleSubject(subject).then(() => renderModuleUI$1())));
+			return row(el("span", { class: "npu-row-title" }, [el("div", {
+				class: "npu-text-strong",
+				text: subject
+			}), el("div", {
+				class: "npu-footnote",
+				text: courses.join(", ")
+			})]), remove);
+		}));
+	}
 	async function renderModuleUI$1() {
 		const api = getApi$1();
 		if (!api) return;
 		clearCoursePreview();
-		const container = document.createElement("div");
-		const debugEnabled = isDebugEnabled();
-		const titleDiv = document.createElement("div");
-		titleDiv.style.cssText = "font-weight: bold; margin-bottom: 8px; color: #5c9eff; font-size: 13px;";
-		titleDiv.textContent = "Course Store";
-		container.appendChild(titleDiv);
-		if (debugEnabled) {
-			const buildDiv = document.createElement("div");
-			buildDiv.style.cssText = "margin-top: -4px; margin-bottom: 6px; font-size: 10px; color: #6a7a8a;";
-			buildDiv.textContent = `Build: ${COURSE_UI_BUILD}`;
-			container.appendChild(buildDiv);
-		}
 		const selections = await loadSelections();
-		const hasStored = Object.keys(selections).length > 0;
-		const storedSubjectCount = Object.keys(selections).length;
-		const storedCourseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0);
-		const btnStyle = `
-    padding: 5px 11px;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 11px;
-    font-weight: 500;
-  `;
-		const btnContainer = document.createElement("div");
-		btnContainer.style.cssText = "display: flex; flex-wrap: wrap; gap: 5px;";
-		const plannerPreviewBtn = document.createElement("button");
-		plannerPreviewBtn.style.cssText = `${btnStyle} background: #37474f; color: white;`;
-		plannerPreviewBtn.textContent = "Preview Planner";
-		plannerPreviewBtn.title = "Open Neptun timetable planner list view and highlight its exact planned courses without changing selections or enrolling";
-		plannerPreviewBtn.addEventListener("click", () => {
-			previewPlannedCourses().catch((err) => api?.logger.error("planner preview failed:", err));
+		const subjectCount = Object.keys(selections).length;
+		const courseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0);
+		const hasStored = subjectCount > 0;
+		const planner = card([
+			el("div", {
+				class: "npu-text-strong",
+				text: "Timetable planner"
+			}),
+			el("div", { class: "npu-inline" }, [
+				button("Preview Planner", {
+					small: true,
+					title: "Open Neptun timetable planner list view and highlight its exact planned courses without changing selections or enrolling",
+					onClick: logged$1("planner preview", () => previewPlannedCourses())
+				}),
+				button("Enroll Planner", {
+					variant: "filled",
+					small: true,
+					title: "Immediately revalidate the exact timetable-planner courses, then click every valid visible enrollment button sequentially",
+					onClick: guardedEnroll("planner enrollment", () => enrollPlannedCourses())
+				}),
+				button("Clear Preview", {
+					variant: "plain",
+					small: true,
+					onClick: () => {
+						clearCoursePreview();
+						api.statusPanel.addMessage("info", "Course preview cleared.");
+					}
+				})
+			]),
+			footnote("Put exact courses in Neptun’s timetable planner, then Preview Planner. Enroll Planner starts immediately, never changes planner or course selections, and continues through every still-valid subject. Disable Neptun’s own registration popup first. Privacy-safe diagnostics are always logged under [NPU:planner].")
+		], {
+			padded: true,
+			class: "npu-stack"
 		});
-		btnContainer.appendChild(plannerPreviewBtn);
-		const plannerEnrollBtn = document.createElement("button");
-		plannerEnrollBtn.style.cssText = `${btnStyle} background: #d84315; color: white; font-weight: bold;`;
-		plannerEnrollBtn.textContent = "Enroll Planner";
-		plannerEnrollBtn.title = "Immediately revalidate the exact timetable-planner courses, then click every valid visible enrollment button sequentially";
-		plannerEnrollBtn.addEventListener("click", () => {
-			if (getIsEnrolling()) return;
-			enrollPlannedCourses().catch((err) => api?.logger.error("planner enrollment failed:", err));
-		});
-		btnContainer.appendChild(plannerEnrollBtn);
-		const clearPreviewBtn = document.createElement("button");
-		clearPreviewBtn.style.cssText = `${btnStyle} background: #455a64; color: white;`;
-		clearPreviewBtn.textContent = "Clear Preview";
-		clearPreviewBtn.addEventListener("click", () => {
-			clearCoursePreview();
-			api.statusPanel.addMessage("info", "Course preview cleared.");
-		});
-		btnContainer.appendChild(clearPreviewBtn);
-		const saveBtn = document.createElement("button");
-		saveBtn.style.cssText = `${btnStyle} background: #1565c0; color: white;`;
-		saveBtn.textContent = "Save Local";
-		saveBtn.title = "Save selections from the currently loaded subject list as a local fallback";
-		saveBtn.addEventListener("click", () => {
-			saveCurrentSelections().catch((err) => api?.logger.error("save selections failed:", err));
-		});
-		btnContainer.appendChild(saveBtn);
-		if (hasStored) {
-			const count = Object.keys(selections).length;
-			const courseCount = Object.values(selections).reduce((sum, arr) => sum + arr.length, 0);
-			const toggleBtn = document.createElement("button");
-			toggleBtn.style.cssText = `${btnStyle} background: #37474f; color: white; margin-bottom: 4px;`;
-			toggleBtn.textContent = `Saved (${count} subjects, ${courseCount} courses)`;
-			const detailDiv = document.createElement("div");
-			detailDiv.style.cssText = "display: none; margin: 4px 0 6px; padding: 5px 7px; background: #0f2040; border-radius: 4px; font-size: 10px; color: #8baae0; max-height: 120px; overflow-y: auto; width: 100%;";
-			for (const [subj, courses] of Object.entries(selections)) {
-				const row = document.createElement("div");
-				row.style.cssText = "padding: 2px 0; border-bottom: 1px solid #1a2a4a; display: flex; justify-content: space-between; align-items: center;";
-				const text = document.createElement("span");
-				text.textContent = `${subj}: ${courses.join(", ")}`;
-				row.appendChild(text);
-				const removeBtn = document.createElement("button");
-				removeBtn.style.cssText = "margin-left: 6px; padding: 1px 6px; background: #c62828; color: white; border: none; border-radius: 2px; cursor: pointer; font-size: 10px; flex-shrink: 0;";
-				removeBtn.textContent = "x";
-				removeBtn.title = `Remove saved courses for ${subj}`;
-				removeBtn.addEventListener("click", () => {
-					removeSingleSubject(subj).then(() => renderModuleUI$1()).catch((err) => api?.logger.error("remove subject failed:", err));
-				});
-				row.appendChild(removeBtn);
-				detailDiv.appendChild(row);
-			}
-			toggleBtn.addEventListener("click", () => {
-				const isVisible = detailDiv.style.display !== "none";
-				detailDiv.style.display = isVisible ? "none" : "block";
-				toggleBtn.textContent = isVisible ? `Saved (${count} subjects, ${courseCount} courses)` : "Hide saved";
-			});
-			container.appendChild(toggleBtn);
-			container.appendChild(detailDiv);
-			const loadBtn = document.createElement("button");
-			loadBtn.style.cssText = `${btnStyle} background: #2e7d32; color: white;`;
-			loadBtn.textContent = "Load";
-			loadBtn.addEventListener("click", () => {
-				loadStoredSelections().catch((err) => api?.logger.error("load selections failed:", err));
-			});
-			btnContainer.appendChild(loadBtn);
-			const previewBtn = document.createElement("button");
-			previewBtn.style.cssText = `${btnStyle} background: #37474f; color: white;`;
-			previewBtn.textContent = "Preview Saved";
-			previewBtn.title = "Expand saved subjects and highlight matches without clicking course or enrollment controls";
-			previewBtn.addEventListener("click", () => {
-				previewSavedCourses().catch((err) => api?.logger.error("course preview failed:", err));
-			});
-			btnContainer.appendChild(previewBtn);
-			const loadEnrollBtn = document.createElement("button");
-			loadEnrollBtn.style.cssText = `${btnStyle} background: #ad451e; color: white;`;
-			loadEnrollBtn.textContent = "Local Load + Enroll";
-			loadEnrollBtn.title = "Fallback: load locally saved courses from the subject list, then enroll each subject";
-			loadEnrollBtn.addEventListener("click", () => {
-				if (getIsEnrolling()) return;
-				loadAndEnroll().catch((err) => api?.logger.error("load & enroll failed:", err));
-			});
-			btnContainer.appendChild(loadEnrollBtn);
-			const enrollBtn = document.createElement("button");
-			enrollBtn.style.cssText = `${btnStyle} background: #e65100; color: white;`;
-			enrollBtn.textContent = "Enroll Selected";
-			enrollBtn.title = "Enroll subjects with courses already selected";
-			enrollBtn.addEventListener("click", () => {
-				if (getIsEnrolling()) return;
-				quickEnrollAll().catch((err) => api?.logger.error("quick enroll failed:", err));
-			});
-			btnContainer.appendChild(enrollBtn);
-			const clearBtn = document.createElement("button");
-			clearBtn.style.cssText = `${btnStyle} background: #c62828; color: white;`;
-			clearBtn.textContent = "Clear Saved";
-			clearBtn.addEventListener("click", () => {
-				handleClear().catch((err) => api?.logger.error("clear selections failed:", err));
-			});
-			btnContainer.appendChild(clearBtn);
-		}
-		container.appendChild(btnContainer);
-		const hint = document.createElement("div");
-		hint.style.cssText = "margin-top: 6px; font-size: 10px; color: #6a7a8a;";
-		hint.textContent = "Primary workflow: put exact courses in Neptun’s timetable planner, then Preview Planner. Enroll Planner starts immediately, never changes planner/course selections, and continues through every still-valid subject. Disable Neptun’s own registration popup first. Privacy-safe diagnostics are always logged under [NPU:planner]. Local buttons are the fallback.";
-		container.appendChild(hint);
-		if (debugEnabled) {
-			const diagnosticsDiv = document.createElement("div");
-			diagnosticsDiv.style.cssText = "margin-top: 4px; font-size: 10px; color: #8baae0;";
-			diagnosticsDiv.textContent = `Stored subjects: ${storedSubjectCount} | Stored courses: ${storedCourseCount}`;
-			container.appendChild(diagnosticsDiv);
-			const rushHintDiv = document.createElement("div");
-			rushHintDiv.style.cssText = "margin-top: 4px; font-size: 10px; color: #6a7a8a;";
-			rushHintDiv.textContent = "Course Rush turns off after a run starts.";
-			container.appendChild(rushHintDiv);
-		}
+		const localActions = el("div", { class: "npu-inline" }, [button("Save Local", {
+			small: true,
+			title: "Save selections from the currently loaded subject list as a local fallback",
+			onClick: logged$1("save selections", () => saveCurrentSelections())
+		})]);
+		if (hasStored) localActions.append(button("Load", {
+			small: true,
+			onClick: logged$1("load selections", () => loadStoredSelections())
+		}), button("Preview Saved", {
+			small: true,
+			title: "Expand saved subjects and highlight matches without clicking course or enrollment controls",
+			onClick: logged$1("course preview", () => previewSavedCourses())
+		}), button("Local Load + Enroll", {
+			variant: "tinted",
+			small: true,
+			title: "Fallback: load locally saved courses from the subject list, then enroll each subject",
+			onClick: guardedEnroll("load & enroll", () => loadAndEnroll())
+		}), button("Enroll Selected", {
+			variant: "tinted",
+			small: true,
+			title: "Enroll subjects with courses already selected",
+			onClick: guardedEnroll("quick enroll", () => quickEnrollAll())
+		}), button("Clear Saved", {
+			variant: "danger",
+			small: true,
+			onClick: logged$1("clear selections", () => handleClear())
+		}));
+		const local = card([disclosure(el("span", { class: "npu-row-title" }, [el("div", { text: "Local fallback" }), el("div", {
+			class: "npu-footnote",
+			text: hasStored ? `${subjectCount} subjects, ${courseCount} courses saved` : "Local buttons are the fallback when the planner is empty."
+		})]), [el("div", { class: "npu-stack" }, [
+			hasStored && renderSavedSelections(selections),
+			localActions,
+			hasStored && footnote("Local buttons are the fallback when the planner is empty.")
+		])], hasStored)]);
+		const container = el("div", { class: "npu-stack" }, [
+			el("div", {
+				class: "npu-heading",
+				text: "Course Store"
+			}),
+			planner,
+			local,
+			isDebugEnabled() && footnote(`Stored subjects: ${subjectCount} | Stored courses: ${courseCount} · Course Rush turns off after a run starts.`)
+		]);
 		api.statusPanel.setModuleContentElement(container);
 	}
 	async function handleClear() {
@@ -4210,23 +4220,6 @@ mat-expansion-panel {
 				api.statusPanel.addMessage("info", `${count} saved subject${count === 1 ? "" : "s"}, ${courseCount} course${courseCount === 1 ? "" : "s"}. Use Load to restore.`);
 				api.logger.info(`found ${count} stored subject selection(s)`);
 			}
-			setRouteUnsub(api.bus.on("page:changed", (payload) => {
-				if (payload.path.includes("/subjects/registration")) {
-					if (!getApi$1()) return;
-					renderModuleUI$1().then(async () => {
-						const freshApi = getApi$1();
-						if (!freshApi) return;
-						const sel = await loadSelections();
-						const storedSubjects = Object.keys(sel).length;
-						if (storedSubjects > 0) {
-							const storedCourses = Object.values(sel).reduce((sum, arr) => sum + arr.length, 0);
-							freshApi.statusPanel.addMessage("info", `${storedSubjects} saved subject${storedSubjects === 1 ? "" : "s"}, ${storedCourses} course${storedCourses === 1 ? "" : "s"}. Use Load to restore.`);
-						}
-					}).catch((err) => {
-						(getApi$1()?.logger ?? console).error("error in route change handler:", err);
-					});
-				}
-			}));
 			if (api.statusPanel.getCourseRushMode()) {
 				api.logger.info("Course Rush Mode active - using Neptun timetable planner first");
 				await api.statusPanel.setCourseRushMode(false);
@@ -4251,13 +4244,11 @@ mat-expansion-panel {
 			clearCoursePreview();
 			savedChoicesUnsub$1?.();
 			savedChoicesUnsub$1 = null;
-			getRouteUnsub()?.();
-			setRouteUnsub(null);
 			setApi$1(null);
 		}
 	};
 	var STORAGE_KEY$1 = "examPreferences";
-	var HIGHLIGHT_STYLE = "background-color: rgba(76, 175, 80, 0.15) !important; border-left: 3px solid #4caf50 !important;";
+	var HIGHLIGHT_CLASS = "npu-row-highlight";
 	var api$1 = null;
 	var tableObserver = null;
 	var debounceTimer = null;
@@ -4316,12 +4307,6 @@ mat-expansion-panel {
 	};
 	var HUNGARIAN_DATE_RE = /(\d{4})\.\s*([A-Za-z\u00c0-\u017f]+)\s+(\d{1,2})\.\s*(\d{1,2}):(\d{2})/i;
 	var NUMERIC_DATE_RE = /(\d{4})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})\.?\s+(\d{1,2}):(\d{2})/;
-	function pad2(value) {
-		return value < 10 ? `0${value}` : `${value}`;
-	}
-	function normalizeMonthName(value) {
-		return value.toLocaleLowerCase("hu-HU").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-	}
 	function buildParsedDate(raw, year, month, dayOfMonth, hour, minute) {
 		if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(dayOfMonth) || !Number.isInteger(hour) || !Number.isInteger(minute) || month < 1 || month > 12 || dayOfMonth < 1 || dayOfMonth > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
 		return {
@@ -4342,7 +4327,7 @@ mat-expansion-panel {
 		const hungarianMatch = normalizedText.match(HUNGARIAN_DATE_RE);
 		if (hungarianMatch) {
 			const [, rawYear, rawMonth, rawDay, rawHour, rawMinute] = hungarianMatch;
-			const month = HUNGARIAN_MONTHS[normalizeMonthName(rawMonth)];
+			const month = HUNGARIAN_MONTHS[normalizeText$1(rawMonth)];
 			if (!month) return null;
 			return buildParsedDate(hungarianMatch[0], Number(rawYear), month, Number(rawDay), Number(rawHour), Number(rawMinute));
 		}
@@ -4385,19 +4370,14 @@ mat-expansion-panel {
 		return clone.textContent?.replace(/\s+/g, " ").trim() ?? "";
 	}
 	function getEnrollmentButton(row) {
-		return Array.from(row.querySelectorAll("button")).find((button) => {
-			return (button.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase().includes("felv");
-		}) ?? null;
-	}
-	function normalizeStatusText(text) {
-		return text.toLocaleLowerCase("hu-HU").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+		return Array.from(row.querySelectorAll("button")).find((button) => normalizeText$1(button.textContent ?? "").includes("felv")) ?? null;
 	}
 	function getButtonTexts(root) {
 		if (!root) return [];
-		return Array.from(root.querySelectorAll("button")).map((button) => normalizeStatusText(button.textContent ?? "").trim()).filter(Boolean);
+		return Array.from(root.querySelectorAll("button")).map((button) => normalizeText$1(button.textContent ?? "").trim()).filter(Boolean);
 	}
 	function getRegistrationState(cells, cellTexts, date, felvetelBtn) {
-		const dateCellStatusText = normalizeStatusText((cellTexts[0] ?? "").replace(date, " "));
+		const dateCellStatusText = normalizeText$1((cellTexts[0] ?? "").replace(date, " "));
 		const actionButtonTexts = getButtonTexts(cells[cells.length - 1]);
 		if (dateCellStatusText.includes("felveve") || actionButtonTexts.some((text) => text === "leadas")) return "registered";
 		if (dateCellStatusText.includes("betelt")) return "full";
@@ -4509,8 +4489,14 @@ mat-expansion-panel {
 			felvetelBtn
 		};
 	}
-	function addSaveButtonsToRows(subjectCode, onSave) {
+	var savedPrefsForButtons = {};
+	function resetSavedButtonPrefs() {
+		savedPrefsForButtons = {};
+	}
+	function addSaveButtonsToRows(subjectCode, onSave, savedPrefs) {
 		const api = getApi();
+		if (savedPrefs) savedPrefsForButtons = savedPrefs;
+		ensureStyles();
 		document.querySelectorAll(".npu-exam-save-btn").forEach((b) => b.remove());
 		document.querySelectorAll(".npu-exam-save-slot").forEach((slot) => slot.remove());
 		const tableSubjectCodes = buildTableSubjectCodeMap();
@@ -4532,14 +4518,14 @@ mat-expansion-panel {
 			addedCount++;
 			firstCell.setAttribute("data-npu-save-host", "true");
 			firstCell.style.position = "relative";
+			const isSaved = savedPrefsForButtons[resolvedSubjectCode]?.date === info.date;
 			const saveSlot = document.createElement("div");
-			saveSlot.className = "npu-exam-save-slot";
-			saveSlot.style.cssText = "position: absolute; top: 8px; right: 8px; z-index: 3;";
+			saveSlot.className = "npu-exam-save-slot npu-row-save-slot";
 			const saveBtn = document.createElement("button");
-			saveBtn.className = "npu-exam-save-btn";
-			saveBtn.style.cssText = "padding: 2px 8px; background: #f6faff; color: #0f5bd8; border: 1px solid #b7cdf8; border-radius: 4px; cursor: pointer; font-size: 10px; font-weight: 600; letter-spacing: 0; box-shadow: none;";
-			saveBtn.textContent = "Save";
-			saveBtn.title = `Save "${info.date}" as preferred exam date for ${resolvedSubjectCode}`;
+			saveBtn.type = "button";
+			saveBtn.className = `npu-exam-save-btn npu-row-save${isSaved ? " is-saved" : ""}`;
+			saveBtn.textContent = isSaved ? "Saved" : "Save";
+			saveBtn.title = isSaved ? `Saved as the exam date for ${resolvedSubjectCode}` : `Save "${info.date}" as preferred exam date for ${resolvedSubjectCode}`;
 			saveBtn.addEventListener("click", (e) => {
 				e.stopPropagation();
 				onSave(resolvedSubjectCode, info.date, info.type, info.courseCode);
@@ -4612,13 +4598,13 @@ mat-expansion-panel {
 		clearHighlights();
 		const rows = getExamRows();
 		for (const row of rows) if (parseExamRow(row).date === pref.date) {
-			row.setAttribute("style", HIGHLIGHT_STYLE);
+			row.classList.add(HIGHLIGHT_CLASS);
 			row.setAttribute("data-npu-highlighted", "true");
 		}
 	}
 	function clearHighlights() {
 		document.querySelectorAll("[data-npu-highlighted]").forEach((el) => {
-			el.removeAttribute("style");
+			el.classList.remove(HIGHLIGHT_CLASS);
 			el.removeAttribute("data-npu-highlighted");
 		});
 	}
@@ -4638,8 +4624,175 @@ mat-expansion-panel {
 		if (!api) return;
 		await api.storage.setForDomain(STORAGE_KEY$1, prefs);
 	}
-	var CONFIRM_BUTTON_WAIT_MS = 5e3;
-	var CONFIRM_BUTTON_POLL_MS = 50;
+	var EXAM_RUSH_TIMING = Object.freeze({
+		fireOffsetMs: 300,
+		coarseTickMs: 1e3,
+		preciseWindowMs: 3e3,
+		notOpenRetryWindowMs: 9e4,
+		retryRoundDelaysMs: [
+			800,
+			1200,
+			2e3,
+			3e3,
+			5e3,
+			8e3,
+			12e3,
+			15e3
+		],
+		maxAttemptsPerTarget: 8,
+		notificationSettleMs: 2e3,
+		betweenTargetsMs: 250,
+		notificationPollMs: 100,
+		minClockOffsetToApplyMs: 2e3,
+		clockSamples: 5,
+		clockSampleSpacingMs: 230,
+		maxClockOffsetToApplyMs: 12e4
+	});
+	var OPENS_AT_STORAGE_KEY = "examRushOpensAt";
+	async function loadOpensAt() {
+		const api = getApi();
+		if (!api) return null;
+		const raw = await api.storage.getForDomain(OPENS_AT_STORAGE_KEY);
+		if (typeof raw !== "string" || !raw) return null;
+		const parsed = Date.parse(raw);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	async function saveOpensAt(value) {
+		const api = getApi();
+		if (!api) return;
+		await api.storage.setForDomain(OPENS_AT_STORAGE_KEY, value === null ? "" : new Date(value).toISOString());
+	}
+	function toDateTimeLocalValue(ms) {
+		const d = new Date(ms);
+		return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+	}
+	function parseDateTimeLocalValue(value) {
+		const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+		if (!match) return null;
+		const [, y, mo, d, h, mi, s] = match;
+		const date = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), s === void 0 ? 0 : Number(s), 0);
+		return Number.isFinite(date.getTime()) ? date.getTime() : null;
+	}
+	function formatOpensAt(ms) {
+		const d = new Date(ms);
+		return `${d.getFullYear()}. ${pad2(d.getMonth() + 1)}. ${pad2(d.getDate())}. ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+	}
+	function formatRemaining(ms) {
+		if (ms <= 0) return "0s";
+		const total = Math.ceil(ms / 1e3);
+		const days = Math.floor(total / 86400);
+		const hours = Math.floor(total % 86400 / 3600);
+		const minutes = Math.floor(total % 3600 / 60);
+		const seconds = total % 60;
+		if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+		if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+		if (minutes > 0) return `${minutes}m ${seconds}s`;
+		return `${seconds}s`;
+	}
+	function suggestOpensAt(now = Date.now()) {
+		const d = new Date(now);
+		d.setHours(18, 0, 0, 0);
+		if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+		return d.getTime();
+	}
+	function computeFireAt(opensAt, serverOffsetMs) {
+		let adjusted = opensAt;
+		if (serverOffsetMs !== null && Math.abs(serverOffsetMs) >= EXAM_RUSH_TIMING.minClockOffsetToApplyMs && Math.abs(serverOffsetMs) <= EXAM_RUSH_TIMING.maxClockOffsetToApplyMs) adjusted = opensAt - serverOffsetMs;
+		return adjusted + EXAM_RUSH_TIMING.fireOffsetMs;
+	}
+	function estimateClockOffset(samples) {
+		const usable = samples.filter((sample) => Number.isFinite(sample.serverDateMs) && sample.receivedAt >= sample.sentAt);
+		if (usable.length === 0) return null;
+		const lower = Math.max(...usable.map((sample) => sample.serverDateMs - sample.receivedAt));
+		const upper = Math.min(...usable.map((sample) => sample.serverDateMs + 1e3 - sample.sentAt));
+		if (lower <= upper) return {
+			offsetMs: (lower + upper) / 2,
+			uncertaintyMs: (upper - lower) / 2
+		};
+		const midpoints = usable.map((sample) => sample.serverDateMs + 500 - (sample.sentAt + sample.receivedAt) / 2).sort((a, b) => a - b);
+		return {
+			offsetMs: midpoints[Math.floor(midpoints.length / 2)],
+			uncertaintyMs: 1e3
+		};
+	}
+	async function measureServerClockOffset(url = `${window.location.origin}/${getPortalPrefix()}/api/General/EnvironmentData`, sampleCount = EXAM_RUSH_TIMING.clockSamples) {
+		const samples = [];
+		for (let i = 0; i < sampleCount; i++) {
+			try {
+				const sentAt = Date.now();
+				const response = await fetch(url, {
+					cache: "no-store",
+					credentials: "same-origin"
+				});
+				const receivedAt = Date.now();
+				const header = response.headers.get("date");
+				if (header) samples.push({
+					sentAt,
+					receivedAt,
+					serverDateMs: Date.parse(header)
+				});
+			} catch {}
+			if (i < sampleCount - 1) await delay(EXAM_RUSH_TIMING.clockSampleSpacingMs);
+		}
+		return estimateClockOffset(samples);
+	}
+	function applicableClockOffset(estimate) {
+		if (!estimate) return null;
+		if (Math.abs(estimate.offsetMs) <= estimate.uncertaintyMs) return null;
+		return estimate.offsetMs;
+	}
+	function waitUntil(targetMs, options) {
+		const now = options.now ?? Date.now;
+		return new Promise((resolve) => {
+			const step = () => {
+				if (options.isCancelled()) {
+					resolve(false);
+					return;
+				}
+				const remaining = targetMs - now();
+				options.onTick?.(remaining);
+				if (remaining <= 0) {
+					resolve(true);
+					return;
+				}
+				const next = remaining > EXAM_RUSH_TIMING.preciseWindowMs ? Math.min(EXAM_RUSH_TIMING.coarseTickMs, remaining - EXAM_RUSH_TIMING.preciseWindowMs) : remaining;
+				setTimeout(step, Math.max(0, next));
+			};
+			step();
+		});
+	}
+	var DEFINITIVE_REJECTION_MARKERS = [
+		"betelt",
+		"megtelt",
+		"nincs szabad hely",
+		"letszam",
+		"limit",
+		"mar jelentkez",
+		"mar fel",
+		"mar van",
+		"already",
+		"feltetel",
+		"requirement",
+		"utkoz",
+		"conflict",
+		"tartozas",
+		"nem teljesit"
+	];
+	var NOT_OPEN_MARKERS = [
+		"idoszak",
+		"nem kezdodott",
+		"meg nem",
+		"not started",
+		"period"
+	];
+	var TRANSIENT_STATUSES = new Set([
+		408,
+		425,
+		429,
+		502,
+		503,
+		504
+	]);
 	var EXAM_TABLE_WAIT_POLL_MS = 300;
 	var SAVED_TARGET_WAIT_MS = 15e3;
 	var SAVED_TARGET_POLL_MS = 300;
@@ -4656,18 +4809,17 @@ mat-expansion-panel {
 		}
 		return null;
 	}
-	function getLatestNotificationSummary() {
-		return Array.from(document.querySelectorAll("body *")).map((element) => (element.textContent ?? "").replace(/\s+/g, " ").trim()).filter((text) => text.length > 0 && text.length < 220 && /siker|sikertelen|hiba|nem enged[ée]lyezett|vizsgajelentkez/i.test(text))[0] ?? null;
-	}
 	function findSavedExamTargets(prefs) {
 		const targets = [];
+		const seen = new Set();
 		const tableSubjectCodes = buildTableSubjectCodeMap();
 		for (const row of getExamRows()) {
 			const subjectCode = getRowSubjectCode(row, tableSubjectCodes);
-			if (!subjectCode) continue;
+			if (!subjectCode || seen.has(subjectCode)) continue;
 			const pref = prefs[subjectCode];
 			if (!pref) continue;
 			if (parseExamRow(row).date !== pref.date) continue;
+			seen.add(subjectCode);
 			targets.push({
 				subjectCode,
 				pref
@@ -4710,73 +4862,6 @@ mat-expansion-panel {
 		}
 		return true;
 	}
-	function normalizeButtonText(text) {
-		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
-	}
-	function isConfirmButtonText(text) {
-		const normalized = normalizeButtonText(text);
-		return normalized.includes("megerosit") || normalized.includes("confirm") || normalized === "igen" || normalized === "ok";
-	}
-	function isExamConfirmationDialogText(text) {
-		const normalized = normalizeButtonText(text);
-		const mentionsExam = normalized.includes("vizsga") || normalized.includes("exam");
-		const mentionsEnrollment = normalized.includes("jelentkez") || normalized.includes("felvetel") || normalized.includes("registration") || normalized.includes("sign up") || normalized.includes("enroll");
-		return mentionsExam && mentionsEnrollment;
-	}
-	function isButtonInteractable(button) {
-		if (!button.isConnected) return false;
-		if (button.hasAttribute("disabled")) return false;
-		const htmlButton = button;
-		if (typeof htmlButton.disabled === "boolean" && htmlButton.disabled) return false;
-		if (button.getAttribute("aria-disabled") === "true") return false;
-		const style = window.getComputedStyle(button);
-		return style.display !== "none" && style.visibility !== "hidden" && style.pointerEvents !== "none";
-	}
-	function findConfirmButtonElement() {
-		const overlays = Array.from(document.querySelectorAll(".cdk-overlay-container"));
-		if (overlays.length === 0) return null;
-		return overlays.flatMap((overlay) => Array.from(overlay.querySelectorAll("button"))).find((button) => {
-			if (!isConfirmButtonText(button.textContent ?? "") || !isButtonInteractable(button)) return false;
-			return isExamConfirmationDialogText(button.closest(".cdk-overlay-pane, .mat-mdc-dialog-container")?.textContent ?? button.parentElement?.textContent ?? "");
-		}) ?? null;
-	}
-	function waitForConfirmButton(timeoutMs = CONFIRM_BUTTON_WAIT_MS, stopWhen) {
-		return new Promise((resolve) => {
-			let settled = false;
-			let observer = null;
-			let pollTimer = null;
-			let timeoutTimer = null;
-			function cleanup() {
-				observer?.disconnect();
-				if (pollTimer) clearInterval(pollTimer);
-				if (timeoutTimer) clearTimeout(timeoutTimer);
-			}
-			function settle(button) {
-				if (settled) return;
-				settled = true;
-				cleanup();
-				resolve(button);
-			}
-			function check() {
-				const button = findConfirmButtonElement();
-				if (button) settle(button);
-			}
-			check();
-			if (settled) return;
-			const observerTarget = document.body ?? document.documentElement;
-			if (observerTarget) {
-				observer = new MutationObserver(check);
-				observer.observe(observerTarget, {
-					attributes: true,
-					childList: true,
-					subtree: true
-				});
-			}
-			pollTimer = setInterval(check, CONFIRM_BUTTON_POLL_MS);
-			timeoutTimer = setTimeout(() => settle(null), timeoutMs);
-			stopWhen?.then(() => settle(null), () => settle(null));
-		});
-	}
 	async function submitEnrollmentTarget(target) {
 		const api = getApi();
 		const { subjectCode, pref } = target;
@@ -4785,36 +4870,40 @@ mat-expansion-panel {
 			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: live row not found for ${subjectCode} ${pref.date}`);
 			api?.statusPanel.addMessage("warn", `${subjectCode}: saved exam row is not visible.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: "retryable",
+				reason: "row not visible"
+			};
+		}
+		if (info.registrationState === "registered") {
+			api?.logger.info(`[exam-enroll-debug] submitEnrollmentTarget: ${subjectCode} ${pref.date} already registered`);
+			api?.statusPanel.addMessage("info", `${subjectCode}: already registered for ${pref.date}.`);
+			return {
+				outcome: "submitted",
+				reason: "already registered"
 			};
 		}
 		if (!info.felvetelBtn) {
 			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: button not found for ${subjectCode} ${pref.date}`);
 			api?.statusPanel.addMessage("warn", `${subjectCode}: enrollment button is missing.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: "rejected",
+				reason: "button missing"
 			};
 		}
 		if (!info.felvetelBtn.isConnected) {
 			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: button became detached for ${subjectCode} ${pref.date}`);
 			api?.statusPanel.addMessage("warn", `${subjectCode}: enrollment button changed before click.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: "retryable",
+				reason: "button detached"
 			};
 		}
 		if (info.felvetelBtn.disabled || info.felvetelBtn.hasAttribute("disabled")) {
 			api?.logger.info(`[exam-enroll-debug] submitEnrollmentTarget: button disabled for ${subjectCode}`);
 			api?.statusPanel.addMessage("warn", `${subjectCode}: registration button is disabled.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: "retryable",
+				reason: "button disabled"
 			};
 		}
 		const capacityMatch = /(\d+)\s*\/\s*(\d+)/.exec(info.capacity);
@@ -4825,62 +4914,62 @@ mat-expansion-panel {
 			if (current >= limit) {
 				api?.statusPanel.addMessage("warn", `${subjectCode}: saved exam is full (${current}/${limit}).`);
 				return {
-					failed: true,
-					submitted: false,
-					shouldStop: false
+					outcome: "rejected",
+					reason: "full"
 				};
 			}
 		}
 		api?.logger.info(`[exam-enroll-debug] submitEnrollmentTarget: clicking Felvétel for ${subjectCode} ${pref.date}`);
 		api?.statusPanel.addMessage("info", `Auto-enrolling ${subjectCode}: ${pref.date}...`);
 		api?.statusPanel.expand();
+		const notificationsBeforeClick = readNotificationState();
 		const requestPromise = waitForRequestComplete("ExamRegistration/SignUpForExam", 3e4, performance.now());
 		info.felvetelBtn.click();
-		if (isCurrentEnrollmentRun(api)) {
-			const confirmBtn = await waitForConfirmButton(CONFIRM_BUTTON_WAIT_MS, requestPromise);
-			if (confirmBtn) {
-				api?.logger.info("[exam-enroll-debug] dialog found, confirming");
-				confirmBtn.click();
-			} else api?.logger.info("[exam-enroll-debug] no dialog - enrollment submitted directly or confirmation did not appear");
-		}
-		if (!isCurrentEnrollmentRun(api)) return {
-			failed: false,
-			submitted: false,
-			shouldStop: true
-		};
 		const requestResult = await requestPromise;
-		if (!isCurrentEnrollmentRun(api)) return {
-			failed: false,
-			submitted: false,
-			shouldStop: true
-		};
+		if (!isCurrentEnrollmentRun(api)) return { outcome: "stopped" };
 		if (!requestResult.completed) {
 			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: no server response for ${subjectCode}`);
 			api?.statusPanel.addMessage("warn", `${subjectCode}: no server response after clicking Felvétel.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: "retryable",
+				reason: "no response"
 			};
 		}
 		if (requestResult.status !== null && requestResult.status >= 400) {
-			const notificationSummary = getLatestNotificationSummary();
-			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: request failed for ${subjectCode} with status=${requestResult.status}`);
-			api?.statusPanel.addMessage("warn", notificationSummary ? `${subjectCode}: ${notificationSummary}` : `${subjectCode}: server returned ${requestResult.status}.`);
+			const classification = await classifyFailedAttempt(requestResult.status, notificationsBeforeClick, api);
+			if (!isCurrentEnrollmentRun(api)) return { outcome: "stopped" };
+			api?.logger.warn(`[exam-enroll-debug] submitEnrollmentTarget: ${subjectCode} status=${requestResult.status} -> ${classification.outcome}${classification.notOpen ? " (not open yet)" : ""}`);
+			api?.statusPanel.addMessage("warn", classification.text ? `${subjectCode}: ${classification.text}` : `${subjectCode}: server returned ${requestResult.status}.`);
 			return {
-				failed: true,
-				submitted: false,
-				shouldStop: false
+				outcome: classification.outcome,
+				reason: classification.text ?? void 0,
+				notOpen: classification.notOpen
 			};
 		}
 		api?.statusPanel.addMessage("info", `Enrollment submitted for ${subjectCode}: ${pref.date}.`);
+		return { outcome: "submitted" };
+	}
+	async function classifyFailedAttempt(status, notificationsBeforeClick, apiRef) {
+		const deadline = Date.now() + EXAM_RUSH_TIMING.notificationSettleMs;
+		let current = readNotificationState();
+		while (current === notificationsBeforeClick && Date.now() < deadline && isCurrentEnrollmentRun(apiRef)) {
+			await delay(EXAM_RUSH_TIMING.notificationPollMs);
+			current = readNotificationState();
+		}
+		const text = newNotificationText(notificationsBeforeClick, current);
+		const notOpen = addedMarker(notificationsBeforeClick, current, NOT_OPEN_MARKERS);
+		if (addedMarker(notificationsBeforeClick, current, DEFINITIVE_REJECTION_MARKERS) && !notOpen && !TRANSIENT_STATUSES.has(status)) return {
+			outcome: "rejected",
+			notOpen,
+			text
+		};
 		return {
-			failed: false,
-			submitted: true,
-			shouldStop: false
+			outcome: "retryable",
+			notOpen,
+			text
 		};
 	}
-	async function autoEnrollSaved() {
+	async function autoEnrollSaved(options = {}) {
 		const api = getApi();
 		if (getIsEnrollmentInProgress()) {
 			api?.logger.warn("[exam-enroll-debug] autoEnrollSaved: enrollment already in progress");
@@ -4916,55 +5005,92 @@ mat-expansion-panel {
 				return;
 			}
 			api?.statusPanel.addMessage("info", `Exam Rush: ${targets.length} saved target${targets.length === 1 ? "" : "s"} visible.`);
-			await api?.statusPanel.setExamRushMode(false);
-			api?.statusPanel.addMessage("info", "Exam Rush started and turned itself off.");
-			let failedCount = 0;
-			let submittedCount = 0;
-			let stoppedEarly = false;
-			for (const target of targets) {
-				if (!isCurrentEnrollmentRun(api)) break;
-				const result = await submitEnrollmentTarget(target);
-				if (result.submitted) {
-					submittedCount++;
-					await delay(250);
-				}
-				if (result.failed) {
-					failedCount++;
-					await delay(250);
-				}
-				if (result.shouldStop) {
-					stoppedEarly = true;
-					break;
-				}
+			if (api?.statusPanel.getExamRushMode()) {
+				await api.statusPanel.setExamRushMode(false);
+				api.statusPanel.addMessage("info", "Exam Rush started and turned itself off.");
 			}
+			const summary = await runEnrollmentRounds(targets, api, options.retryUntil ?? null);
 			if (!isCurrentEnrollmentRun(api)) return;
+			const { submittedCount, failedCount, stoppedEarly } = summary;
 			if (submittedCount === 0 && failedCount === 0) {
 				api?.statusPanel.addMessage("warn", "Exam Rush did not submit any visible saved exams.");
 				showRetryButton();
 			} else if (stoppedEarly) api?.statusPanel.addMessage("warn", `Exam Rush stopped early: ${submittedCount} submitted, ${failedCount} failed.`);
-			else if (failedCount > 0) api?.statusPanel.addMessage("warn", `Exam Rush finished: ${submittedCount} submitted, ${failedCount} failed.`);
-			else api?.statusPanel.addMessage("info", `Exam Rush submitted ${submittedCount} saved exam${submittedCount === 1 ? "" : "s"}.`);
+			else if (failedCount > 0) {
+				api?.statusPanel.addMessage("warn", `Exam Rush finished: ${submittedCount} submitted, ${failedCount} failed.`);
+				showRetryButton();
+			} else api?.statusPanel.addMessage("info", `Exam Rush submitted ${submittedCount} saved exam${submittedCount === 1 ? "" : "s"}.`);
 		} finally {
 			setIsEnrollmentInProgress(false);
 		}
 	}
+	async function runEnrollmentRounds(targets, apiRef, retryUntil) {
+		const attempts = new Map();
+		let pending = [...targets];
+		let submittedCount = 0;
+		let failedCount = 0;
+		let round = 0;
+		while (pending.length > 0) {
+			const retryLater = [];
+			for (const [index, target] of pending.entries()) {
+				if (!isCurrentEnrollmentRun(apiRef)) return {
+					submittedCount,
+					failedCount,
+					stoppedEarly: true
+				};
+				const result = await submitEnrollmentTarget(target);
+				if (result.outcome === "stopped") return {
+					submittedCount,
+					failedCount,
+					stoppedEarly: true
+				};
+				if (!result.notOpen) attempts.set(target, (attempts.get(target) ?? 0) + 1);
+				const mayRetry = result.outcome === "retryable" && retryUntil !== null && Date.now() < retryUntil && (attempts.get(target) ?? 0) < EXAM_RUSH_TIMING.maxAttemptsPerTarget;
+				if (result.outcome === "submitted") submittedCount++;
+				else if (mayRetry) {
+					retryLater.push(target);
+					if (result.notOpen) {
+						const untried = pending.slice(index + 1);
+						retryLater.push(...untried);
+						if (untried.length > 0) apiRef?.logger.info(`[exam-enroll-debug] not open yet; ${untried.length} target(s) carried over untried`);
+						break;
+					}
+				} else failedCount++;
+				await delay(EXAM_RUSH_TIMING.betweenTargetsMs);
+			}
+			if (retryLater.length === 0) break;
+			const delays = EXAM_RUSH_TIMING.retryRoundDelaysMs;
+			const wait = delays[Math.min(round, delays.length - 1)];
+			round++;
+			if (retryUntil === null || Date.now() + wait >= retryUntil) {
+				failedCount += retryLater.length;
+				break;
+			}
+			apiRef?.logger.info(`[exam-enroll-debug] retry round ${round}: ${retryLater.length} target(s) in ${wait}ms`);
+			apiRef?.statusPanel.addMessage("info", `Retrying ${retryLater.length} exam${retryLater.length === 1 ? "" : "s"} in ${(wait / 1e3).toFixed(1)}s...`);
+			await delay(wait);
+			pending = retryLater;
+		}
+		return {
+			submittedCount,
+			failedCount,
+			stoppedEarly: false
+		};
+	}
 	function showRetryButton() {
 		const api = getApi();
 		if (!api) return;
-		document.querySelector(".npu-exam-retry-btn")?.remove();
-		const retryBtn = document.createElement("button");
-		retryBtn.className = "npu-exam-retry-btn";
-		retryBtn.style.cssText = "padding: 4px 12px; background: #e65100; color: white; border: none; border-radius: 3px; cursor: pointer; font-size: 11px; font-weight: bold; margin-top: 4px; display: block;";
-		retryBtn.textContent = "Retry Enrollment";
-		retryBtn.addEventListener("click", () => {
-			retryBtn.remove();
-			autoEnrollSaved().catch((err) => api?.logger.error("retry auto-enroll failed:", err));
-		});
-		document.body.appendChild(retryBtn);
-		retryBtn.style.position = "fixed";
-		retryBtn.style.bottom = "60px";
-		retryBtn.style.right = "20px";
-		retryBtn.style.zIndex = "99998";
+		document.querySelector(".npu-exam-retry")?.remove();
+		const host = el("div", { class: "npu npu-floating npu-exam-retry" });
+		host.appendChild(button("Retry Enrollment", {
+			variant: "warning",
+			class: "npu-exam-retry-btn",
+			onClick: () => {
+				host.remove();
+				autoEnrollSaved().catch((err) => api?.logger.error("retry auto-enroll failed:", err));
+			}
+		}));
+		document.body.appendChild(host);
 	}
 	async function waitForExamTable(timeoutMs) {
 		const api = getApi();
@@ -5032,10 +5158,7 @@ mat-expansion-panel {
 		"Sun"
 	];
 	function todayKey(now) {
-		const year = now.getFullYear();
-		const month = now.getMonth() + 1;
-		const day = now.getDate();
-		return `${year}-${month < 10 ? `0${month}` : month}-${day < 10 ? `0${day}` : day}`;
+		return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 	}
 	function compareEntries(a, b) {
 		return a.parsed.day.localeCompare(b.parsed.day) || a.parsed.time.localeCompare(b.parsed.time) || a.subjectCode.localeCompare(b.subjectCode);
@@ -5078,12 +5201,13 @@ mat-expansion-panel {
 				rawDate: info.date,
 				parsed,
 				type: info.type,
-				courseCode: info.courseCode,
-				source: "registered",
-				registrationState: info.registrationState
+				courseCode: info.courseCode
 			});
 		}
 		return entries.sort(compareEntries);
+	}
+	function dayKey(year, month, day) {
+		return `${year}-${pad2(month)}-${pad2(day)}`;
 	}
 	function renderExamCalendar(entries, now = new Date()) {
 		if (entries.length === 0) return null;
@@ -5091,97 +5215,70 @@ mat-expansion-panel {
 		const entriesByDay = groupByDay(entries);
 		let { year, month } = getInitialMonth(entries, now);
 		let selectedDay = entries.find((entry) => entry.parsed.day >= today)?.parsed.day ?? entries[0]?.parsed.day;
-		const root = document.createElement("div");
-		root.style.cssText = "margin-top: 8px; padding: 7px; background: #0f2040; border-radius: 4px; color: #d9e7ff;";
-		const label = document.createElement("div");
-		label.style.cssText = "font-size: 10px; color: #8baae0; margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px;";
-		label.textContent = "Registered exams";
-		root.appendChild(label);
-		const header = document.createElement("div");
-		header.style.cssText = "display: flex; align-items: center; gap: 6px; margin-bottom: 6px;";
-		const title = document.createElement("div");
-		title.style.cssText = "font-weight: 700; color: #5c9eff; font-size: 11px; flex: 1;";
-		const prevBtn = document.createElement("button");
-		const nextBtn = document.createElement("button");
-		for (const btn of [prevBtn, nextBtn]) {
-			btn.type = "button";
-			btn.style.cssText = "width: 24px; height: 22px; border: 1px solid #2c4875; background: #162d55; color: #d9e7ff; border-radius: 3px; cursor: pointer; font-size: 12px; line-height: 1;";
-		}
-		prevBtn.textContent = "<";
-		prevBtn.title = "Previous month";
-		nextBtn.textContent = ">";
-		nextBtn.title = "Next month";
-		header.appendChild(prevBtn);
-		header.appendChild(title);
-		header.appendChild(nextBtn);
-		root.appendChild(header);
-		const grid = document.createElement("div");
-		grid.style.cssText = "display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;";
-		root.appendChild(grid);
-		const details = document.createElement("div");
-		details.style.cssText = "margin-top: 7px; border-top: 1px solid #1a3560; padding-top: 6px; max-height: 88px; overflow-y: auto;";
-		root.appendChild(details);
+		const title = el("div", { class: "npu-cal-title" });
+		const prevBtn = el("button", {
+			class: "npu-icon-btn",
+			text: "‹",
+			title: "Previous month"
+		});
+		const nextBtn = el("button", {
+			class: "npu-icon-btn",
+			text: "›",
+			title: "Next month"
+		});
+		prevBtn.type = "button";
+		nextBtn.type = "button";
+		const grid = el("div", { class: "npu-cal-grid" });
+		const details = el("div", { class: "npu-cal-details" });
+		const root = el("div", { class: "npu-stack" }, [el("div", {
+			class: "npu-section-label",
+			text: "Registered exams"
+		}), card([
+			el("div", { class: "npu-cal-head" }, [
+				title,
+				prevBtn,
+				nextBtn
+			]),
+			grid,
+			details
+		])]);
 		function renderDetails() {
-			while (details.firstChild) details.removeChild(details.firstChild);
+			clearChildren(details);
 			const dayEntries = selectedDay ? entriesByDay.get(selectedDay) ?? [] : [];
 			if (dayEntries.length === 0) {
-				const empty = document.createElement("div");
-				empty.style.cssText = "font-size: 10px; color: #8baae0;";
-				empty.textContent = "No exam selected.";
-				details.appendChild(empty);
+				details.appendChild(row(el("span", {
+					class: "npu-footnote",
+					text: "No exam selected."
+				})));
 				return;
 			}
-			for (const entry of dayEntries) {
-				const row = document.createElement("div");
-				row.style.cssText = "display: grid; grid-template-columns: auto 1fr auto; gap: 5px; align-items: baseline; padding: 2px 0; font-size: 10px;";
-				const time = document.createElement("span");
-				time.style.cssText = "color: #ffffff; font-weight: 700;";
-				time.textContent = entry.parsed.time;
-				row.appendChild(time);
-				const label = document.createElement("span");
-				label.style.cssText = "color: #b7cdf8; overflow-wrap: anywhere;";
-				label.textContent = `${entry.subjectCode}${entry.courseCode ? ` (${entry.courseCode})` : ""}`;
-				row.appendChild(label);
-				const badge = document.createElement("span");
-				badge.style.cssText = `color: ${entry.source === "registered" ? "#7de38b" : "#80b8ff"}; font-weight: 700;`;
-				badge.textContent = entry.source === "registered" ? "Registered" : "Saved";
-				row.appendChild(badge);
-				details.appendChild(row);
-			}
+			for (const entry of dayEntries) details.appendChild(row(el("span", { class: "npu-row-title npu-inline" }, [el("span", {
+				class: "npu-text-strong npu-mono",
+				text: entry.parsed.time
+			}), el("span", { text: `${entry.subjectCode}${entry.courseCode ? ` (${entry.courseCode})` : ""}` })]), el("span", {
+				class: "npu-footnote npu-text-ok",
+				text: "Registered"
+			})));
 		}
 		function renderMonth() {
 			title.textContent = `${MONTH_LABELS[month - 1]} ${year}`;
-			while (grid.firstChild) grid.removeChild(grid.firstChild);
-			for (const label of WEEKDAY_LABELS) {
-				const cell = document.createElement("div");
-				cell.style.cssText = "font-size: 9px; color: #8baae0; text-align: center; font-weight: 700;";
-				cell.textContent = label;
-				grid.appendChild(cell);
-			}
-			for (let i = 0; i < getMonthStartOffset(year, month); i++) grid.appendChild(document.createElement("div"));
+			clearChildren(grid);
+			for (const label of WEEKDAY_LABELS) grid.appendChild(el("div", {
+				class: "npu-cal-weekday",
+				text: label
+			}));
+			for (let i = 0; i < getMonthStartOffset(year, month); i++) grid.appendChild(el("div"));
 			for (let day = 1; day <= getDaysInMonth(year, month); day++) {
-				const key = `${year}-${month < 10 ? `0${month}` : month}-${day < 10 ? `0${day}` : day}`;
+				const key = dayKey(year, month, day);
 				const dayEntries = entriesByDay.get(key) ?? [];
-				const hasRegistered = dayEntries.some((entry) => entry.source === "registered");
-				const hasSaved = dayEntries.some((entry) => entry.source === "saved");
-				const isSelected = selectedDay === key;
-				const isToday = today === key;
-				const btn = document.createElement("button");
+				const classes = ["npu-cal-day"];
+				if (dayEntries.length === 0) classes.push("is-muted");
+				if (selectedDay === key) classes.push("is-selected");
+				if (today === key) classes.push("is-today");
+				const marks = el("span", { class: "npu-cal-marks" }, [dayEntries.length > 0 && el("span", { class: "npu-cal-mark is-registered" })]);
+				const btn = el("button", { class: classes.join(" ") }, [el("span", { text: `${day}` }), marks]);
 				btn.type = "button";
-				btn.style.cssText = [
-					"height: 25px",
-					"border-radius: 3px",
-					"border: 1px solid transparent",
-					"font-size: 10px",
-					"font-weight: 700",
-					"cursor: pointer",
-					"letter-spacing: 0",
-					dayEntries.length > 0 ? "color: #ffffff" : "color: #9db3d6",
-					hasRegistered ? "background: #1f5f45" : hasSaved ? "background: #173f72" : "background: #172846",
-					isSelected ? "border-color: #ffffff" : isToday ? "border-color: #ffcf66" : ""
-				].filter(Boolean).join(";");
-				btn.textContent = `${day}`;
-				btn.title = dayEntries.map((entry) => `${entry.parsed.time} ${entry.subjectCode} (${entry.source})`).join("\n");
+				btn.title = dayEntries.map((entry) => `${entry.parsed.time} ${entry.subjectCode}`).join("\n");
 				btn.addEventListener("click", () => {
 					selectedDay = key;
 					renderMonth();
@@ -5210,33 +5307,8 @@ mat-expansion-panel {
 		renderDetails();
 		return root;
 	}
-	var PREVIEW_STYLE_ID = "npu-exam-preview-style";
 	var PREVIEW_ATTRIBUTE = "data-npu-exam-preview";
 	var previewInFlight = null;
-	function ensurePreviewStyle() {
-		if (document.getElementById(PREVIEW_STYLE_ID)) return;
-		const style = document.createElement("style");
-		style.id = PREVIEW_STYLE_ID;
-		style.textContent = `
-    [${PREVIEW_ATTRIBUTE}="row"] {
-      box-shadow: inset 4px 0 0 #4f8cff !important;
-      background: rgba(79, 140, 255, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="enrollment-button"] {
-      outline: 3px solid #ffb020 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-row"] {
-      box-shadow: inset 4px 0 0 #d64545 !important;
-      background: rgba(214, 69, 69, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-enrollment-button"] {
-      outline: 3px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-  `;
-		document.head.appendChild(style);
-	}
 	function clearExamPreview() {
 		document.querySelectorAll(`[${PREVIEW_ATTRIBUTE}]`).forEach((element) => {
 			element.removeAttribute(PREVIEW_ATTRIBUTE);
@@ -5247,7 +5319,7 @@ mat-expansion-panel {
 		const preferences = await loadPreferences();
 		const entries = Object.entries(preferences);
 		clearExamPreview();
-		ensurePreviewStyle();
+		ensureStyles();
 		const result = {
 			savedExams: entries.length,
 			matchedExams: 0,
@@ -5303,7 +5375,276 @@ mat-expansion-panel {
 		run.then(clearInFlight, clearInFlight);
 		return run;
 	}
-	var EXAM_UI_BUILD = "3.3.0 safe-preview";
+	function decideRushAction(input) {
+		const { rushOn, opensAt, fireAt, now, alreadyFired, allowUntimedFire } = input;
+		if (!rushOn) return "off";
+		if (alreadyFired) return "idle-after-fire";
+		if (opensAt !== null && fireAt !== null) {
+			if (now < fireAt) return "wait";
+			if (now < opensAt + EXAM_RUSH_TIMING.notOpenRetryWindowMs) return "fire-with-retries";
+		}
+		return allowUntimedFire ? "fire-now" : "idle-after-fire";
+	}
+	var opensAt = null;
+	var clockEstimate = null;
+	var clockMeasureSeq = 0;
+	var lastOffsetMeasuredAt = 0;
+	var finalOffsetMeasured = false;
+	var fired = false;
+	var firedAtText = null;
+	var allowUntimedFire = false;
+	var supervisor = null;
+	var preciseWaitFor = null;
+	var generation = 0;
+	var statusEl = null;
+	var statusDot = null;
+	var savedTargetCount = 0;
+	var untimedSettleMs = 0;
+	var OFFSET_REMEASURE_MS = 6e5;
+	var FINAL_OFFSET_LEAD_MS = 9e4;
+	function isRushOn() {
+		return getApi()?.statusPanel.getExamRushMode() ?? false;
+	}
+	function currentFireAt() {
+		return opensAt === null ? null : computeFireAt(opensAt, applicableClockOffset(clockEstimate));
+	}
+	function describeOffset() {
+		if (!clockEstimate) return "measuring server clock";
+		if (!(computeFireAt(0, applicableClockOffset(clockEstimate)) !== computeFireAt(0, null))) return "clock matches Neptun within ~1 s";
+		return `your clock is ${(Math.abs(clockEstimate.offsetMs) / 1e3).toFixed(1)} s ${clockEstimate.offsetMs > 0 ? "behind" : "ahead of"} Neptun (corrected)`;
+	}
+	function describeStatus(action, now) {
+		switch (action) {
+			case "wait": {
+				const fireAt = currentFireAt() ?? now;
+				const exams = `${savedTargetCount} saved exam${savedTargetCount === 1 ? "" : "s"}`;
+				const view = {
+					text: `Armed for ${formatOpensAt(opensAt)}`,
+					detail: `Fires in ${formatRemaining(fireAt - now)} · ${exams} · ${describeOffset()}`,
+					state: "ok"
+				};
+				if (document.hidden) {
+					view.detail = "Tab is in the background: keep it visible so Chrome does not delay the timer.";
+					view.state = "warn";
+				}
+				return view;
+			}
+			case "fire-with-retries":
+			case "fire-now": return {
+				text: "Exam Rush running…",
+				state: "warn"
+			};
+			case "idle-after-fire": return firedAtText ? {
+				text: `Exam Rush ran at ${firedAtText}`,
+				detail: "See Activity below.",
+				state: "idle"
+			} : {
+				text: "Exam Rush is on",
+				detail: "It runs when this page loads.",
+				state: "idle"
+			};
+			default: return {
+				text: "Not armed",
+				detail: opensAt !== null && opensAt > now ? `Opening time set to ${formatOpensAt(opensAt)}.` : void 0,
+				state: "idle"
+			};
+		}
+	}
+	function renderStatus(action, now) {
+		if (!statusEl || !statusDot) return;
+		const { text, detail, state } = describeStatus(action, now);
+		clearChildren(statusEl);
+		statusEl.append(el("div", { text }), detail ? footnote(detail) : "");
+		setDot(statusDot, state);
+	}
+	async function refreshOffsetIfDue(now) {
+		const fireAt = currentFireAt();
+		if (fireAt !== null && fireAt - now < FINAL_OFFSET_LEAD_MS && !finalOffsetMeasured) finalOffsetMeasured = true;
+		else if (now - lastOffsetMeasuredAt < OFFSET_REMEASURE_MS) return;
+		lastOffsetMeasuredAt = now;
+		const measureSeq = ++clockMeasureSeq;
+		const measured = await measureServerClockOffset();
+		if (measured !== null && measureSeq === clockMeasureSeq && !getIsDisposed()) {
+			clockEstimate = measured;
+			getApi()?.logger.info(`[exam-rush-timer] server clock offset ${Math.round(measured.offsetMs)}ms ±${Math.round(measured.uncertaintyMs)}ms`);
+		}
+	}
+	function fire(retryUntil) {
+		const api = getApi();
+		fired = true;
+		generation++;
+		const at = new Date();
+		firedAtText = `${at.toLocaleTimeString("hu-HU")}.${String(at.getMilliseconds()).padStart(3, "0")}`;
+		api?.logger.info(`[exam-rush-timer] firing at ${at.toISOString()} (retry until ${retryUntil ? new Date(retryUntil).toISOString() : "none"})`);
+		api?.statusPanel.addMessage("info", `Exam Rush firing (${firedAtText}).`);
+		api?.statusPanel.expand();
+		autoEnrollSaved(retryUntil === void 0 ? {} : { retryUntil }).catch((err) => api?.logger.error("timed exam rush failed:", err)).finally(() => renderStatus(decide(Date.now()), Date.now()));
+	}
+	function decide(now) {
+		return decideRushAction({
+			rushOn: isRushOn(),
+			opensAt,
+			fireAt: currentFireAt(),
+			now,
+			alreadyFired: fired,
+			allowUntimedFire
+		});
+	}
+	async function tick() {
+		if (getIsDisposed() || !getApi()) return;
+		const now = Date.now();
+		const action = decide(now);
+		renderStatus(action, now);
+		if (action === "off") {
+			generation++;
+			preciseWaitFor = null;
+			return;
+		}
+		if (action === "wait") {
+			allowUntimedFire = false;
+			await refreshOffsetIfDue(now);
+			const fireAt = currentFireAt();
+			if (fireAt === null) return;
+			if (fireAt - Date.now() <= EXAM_RUSH_TIMING.preciseWindowMs && preciseWaitFor !== fireAt) {
+				preciseWaitFor = fireAt;
+				const myGeneration = generation;
+				const reached = await waitUntil(fireAt, { isCancelled: () => myGeneration !== generation || getIsDisposed() || !isRushOn() });
+				preciseWaitFor = null;
+				if (reached) await tick();
+			}
+			return;
+		}
+		if (action === "fire-with-retries") {
+			allowUntimedFire = false;
+			fire(opensAt + EXAM_RUSH_TIMING.notOpenRetryWindowMs);
+			return;
+		}
+		if (action === "fire-now") {
+			allowUntimedFire = false;
+			fired = true;
+			getApi()?.statusPanel.addMessage("info", "Scanning visible exam tables...");
+			await delay(untimedSettleMs);
+			if (getIsDisposed() || !isRushOn()) {
+				fired = false;
+				return;
+			}
+			fire(void 0);
+		}
+	}
+	function noteSavedTargetCount(count) {
+		savedTargetCount = count;
+	}
+	async function refreshSavedTargetCount() {
+		savedTargetCount = Object.keys(await loadPreferences()).length;
+	}
+	async function prepareRushTimer() {
+		stopRushTimer();
+		fired = false;
+		firedAtText = null;
+		allowUntimedFire = true;
+		finalOffsetMeasured = false;
+		lastOffsetMeasuredAt = 0;
+		opensAt = await loadOpensAt();
+		await refreshSavedTargetCount();
+	}
+	async function startRushTimer(options) {
+		untimedSettleMs = options.untimedSettleMs;
+		if (isRushOn() && opensAt !== null && opensAt > Date.now()) getApi()?.statusPanel.addMessage("info", `Exam Rush armed for ${formatOpensAt(opensAt)}. Keep this tab open.`);
+		tick().catch((err) => getApi()?.logger.error("exam rush tick failed:", err));
+		supervisor = setInterval(() => {
+			tick().catch((err) => getApi()?.logger.error("exam rush tick failed:", err));
+		}, EXAM_RUSH_TIMING.coarseTickMs);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+	}
+	function onVisibilityChange() {
+		tick().catch((err) => getApi()?.logger.error("exam rush tick failed:", err));
+	}
+	function stopRushTimer() {
+		generation++;
+		clockMeasureSeq++;
+		preciseWaitFor = null;
+		statusEl = null;
+		statusDot = null;
+		if (supervisor) clearInterval(supervisor);
+		supervisor = null;
+		document.removeEventListener("visibilitychange", onVisibilityChange);
+	}
+	async function arm(input) {
+		const api = getApi();
+		if (!api) return;
+		const parsed = parseDateTimeLocalValue(input.value);
+		if (parsed === null) {
+			api.statusPanel.addMessage("warn", "Set the registration opening time first.");
+			return;
+		}
+		if (parsed + EXAM_RUSH_TIMING.notOpenRetryWindowMs < Date.now()) {
+			api.statusPanel.addMessage("warn", "That time has already passed. Set a future opening time.");
+			return;
+		}
+		await refreshSavedTargetCount();
+		if (savedTargetCount === 0) {
+			api.statusPanel.addMessage("warn", "No saved exams yet. Use Save under the exam dates first.");
+			return;
+		}
+		opensAt = parsed;
+		fired = false;
+		firedAtText = null;
+		allowUntimedFire = false;
+		finalOffsetMeasured = false;
+		lastOffsetMeasuredAt = 0;
+		await saveOpensAt(parsed);
+		await api.statusPanel.setExamRushMode(true);
+		api.statusPanel.addMessage("info", `Exam Rush armed for ${formatOpensAt(parsed)} (${savedTargetCount} saved). Keep this tab open.`);
+		await tick();
+	}
+	async function disarm() {
+		const api = getApi();
+		if (!api) return;
+		generation++;
+		await api.statusPanel.setExamRushMode(false);
+		api.statusPanel.addMessage("info", "Exam Rush disarmed.");
+		await tick();
+	}
+	function renderRushScheduleBlock() {
+		const api = getApi();
+		const logError = (label) => (err) => api?.logger.error(`${label} failed:`, err);
+		const input = el("input", {
+			class: "npu-input npu-exam-rush-opens-at",
+			title: "When Neptun opens exam registration (local time)"
+		});
+		input.type = "datetime-local";
+		input.step = "60";
+		input.value = toDateTimeLocalValue(opensAt ?? suggestOpensAt());
+		input.addEventListener("keydown", (event) => event.stopPropagation());
+		const armBtn = button("Arm", {
+			variant: "filled",
+			small: true,
+			class: "npu-exam-rush-arm npu-grow",
+			title: "At this time, click Felvétel for every saved exam visible on this page",
+			onClick: () => arm(input).catch(logError("arm exam rush"))
+		});
+		const disarmBtn = button("Disarm", {
+			small: true,
+			class: "npu-exam-rush-disarm",
+			onClick: () => disarm().catch(logError("disarm exam rush"))
+		});
+		statusDot = el("span", { class: "npu-dot" });
+		statusEl = el("span", { class: "npu-exam-rush-status" });
+		renderStatus(decide(Date.now()), Date.now());
+		return card([
+			el("div", {
+				class: "npu-text-strong",
+				text: "Timed Exam Rush"
+			}),
+			input,
+			el("div", { class: "npu-inline" }, [armBtn, disarmBtn]),
+			el("div", { class: "npu-status" }, [statusDot, statusEl]),
+			footnote(`Stay on this page with the tab visible. Refusals without a final reason are retried for ${EXAM_RUSH_TIMING.notOpenRetryWindowMs / 1e3} s, at most ${EXAM_RUSH_TIMING.maxAttemptsPerTarget} tries per exam.`)
+		], {
+			padded: true,
+			class: "npu-stack npu-exam-rush-schedule"
+		});
+	}
 	async function savePreferredExam(subjectCode, date, type, courseCode) {
 		const api = getApi();
 		const prefs = await loadPreferences();
@@ -5328,138 +5669,102 @@ mat-expansion-panel {
 		clearExamPreview();
 		await renderModuleUI();
 	}
+	function logged(label, action) {
+		return () => {
+			action().catch((err) => getApi()?.logger.error(`${label} failed:`, err));
+		};
+	}
+	function renderCurrentSubjectCard(subjectCode, date) {
+		return card([row(el("span", { class: "npu-row-title" }, [el("div", {
+			class: "npu-footnote",
+			text: subjectCode
+		}), el("div", {
+			class: "npu-text-strong",
+			text: date
+		})]), el("span", { class: "npu-inline" }, [button("Try Enroll", {
+			variant: "filled",
+			small: true,
+			title: "Click Felvétel for the saved exam date now",
+			onClick: logged("auto-enroll", () => autoEnrollSaved())
+		}), button("Clear", {
+			variant: "danger",
+			small: true,
+			onClick: logged("clear", () => clearPreference(subjectCode))
+		})]))]);
+	}
+	function renderSavedList(prefs, currentCode) {
+		const entries = Object.entries(prefs);
+		return card([disclosure([el("span", {
+			class: "npu-row-title",
+			text: "Saved exams"
+		}), el("span", {
+			class: "npu-row-value",
+			text: `${entries.length}`
+		})], entries.map(([code, pref]) => {
+			const remove = el("button", {
+				class: "npu-remove",
+				text: "−",
+				title: `Remove saved exam for ${code}`
+			});
+			remove.type = "button";
+			remove.addEventListener("click", logged("clear", () => clearPreference(code)));
+			return el("div", { class: "npu-row" }, [remove, el("span", { class: "npu-row-title" }, [el("div", {
+				class: code === currentCode ? "npu-text-strong" : "",
+				text: pref.date
+			}), el("div", {
+				class: "npu-footnote",
+				text: code
+			})])]);
+		}))]);
+	}
 	async function renderModuleUI() {
 		const api = getApi();
 		if (!api) return;
 		clearExamPreview();
-		const container = document.createElement("div");
-		container.style.cssText = "font-size: 12px;";
-		const debugEnabled = isDebugEnabled();
-		const heading = document.createElement("div");
-		heading.style.cssText = "font-weight: bold; color: #5c9eff; margin-bottom: 6px;";
-		heading.textContent = "Exam Planner";
-		container.appendChild(heading);
-		if (debugEnabled) {
-			const buildDiv = document.createElement("div");
-			buildDiv.style.cssText = "margin-top: -2px; margin-bottom: 6px; font-size: 10px; color: #6a7a8a;";
-			buildDiv.textContent = `Build: ${EXAM_UI_BUILD}`;
-			container.appendChild(buildDiv);
-		}
 		const subjectCode = getSubjectCode();
 		const subjectName = getSubjectName();
 		const prefs = await loadPreferences();
 		const currentPref = subjectCode ? prefs[subjectCode] : null;
-		const btnStyle = "padding: 4px 10px; border: none; border-radius: 3px; cursor: pointer; font-size: 11px; margin: 2px;";
-		if (currentPref) {
-			const savedDiv = document.createElement("div");
-			savedDiv.style.cssText = "padding: 4px 6px; background: #0f2040; border-radius: 3px; margin-bottom: 6px; color: #8baae0; font-size: 11px;";
-			savedDiv.textContent = `Saved exam: ${currentPref.date} (${subjectCode})`;
-			container.appendChild(savedDiv);
-			const autoBtn = document.createElement("button");
-			autoBtn.style.cssText = `${btnStyle} background: #d84315; color: white; font-weight: bold;`;
-			autoBtn.textContent = "Try Enroll";
-			autoBtn.title = "Click Felvétel for the saved exam date";
-			autoBtn.addEventListener("click", () => {
-				autoEnrollSaved().catch((err) => api?.logger.error("auto-enroll failed:", err));
-			});
-			container.appendChild(autoBtn);
-			const clearBtn = document.createElement("button");
-			clearBtn.style.cssText = `${btnStyle} background: #c62828; color: white;`;
-			clearBtn.textContent = "Clear";
-			clearBtn.addEventListener("click", () => {
-				if (subjectCode) clearPreference(subjectCode).catch((err) => api?.logger.error("clear failed:", err));
-			});
-			container.appendChild(clearBtn);
+		const savedCount = Object.keys(prefs).length;
+		noteSavedTargetCount(savedCount);
+		const container = el("div", { class: "npu-stack" }, [el("div", {
+			class: "npu-heading",
+			text: "Exam Planner"
+		}), renderRushScheduleBlock()]);
+		if (currentPref && subjectCode) {
+			container.appendChild(renderCurrentSubjectCard(subjectCode, currentPref.date));
 			highlightSavedRow(currentPref);
-		} else {
-			const infoDiv = document.createElement("div");
-			infoDiv.style.cssText = "color: #9e9e9e; margin-bottom: 6px;";
-			infoDiv.textContent = "Use Save under an exam date to remember it.";
-			container.appendChild(infoDiv);
 		}
-		const allPrefsEntries = Object.entries(prefs);
-		if (allPrefsEntries.length > 0) {
-			const previewBtn = document.createElement("button");
-			previewBtn.style.cssText = `${btnStyle} background: #37474f; color: white;`;
-			previewBtn.textContent = "Preview Saved";
-			previewBtn.title = "Highlight saved exam matches and enrollment buttons without clicking";
-			previewBtn.addEventListener("click", () => {
-				previewSavedExams().catch((err) => api?.logger.error("exam preview failed:", err));
-			});
-			container.appendChild(previewBtn);
-			const clearPreviewBtn = document.createElement("button");
-			clearPreviewBtn.style.cssText = `${btnStyle} background: #455a64; color: white;`;
-			clearPreviewBtn.textContent = "Clear Preview";
-			clearPreviewBtn.addEventListener("click", () => {
-				clearExamPreview();
-				api.statusPanel.addMessage("info", "Exam preview cleared.");
-			});
-			container.appendChild(clearPreviewBtn);
-			const previewHint = document.createElement("div");
-			previewHint.style.cssText = "margin-top: 4px; font-size: 10px; color: #6a7a8a;";
-			previewHint.textContent = "Preview only highlights matches; it never clicks enrollment buttons.";
-			container.appendChild(previewHint);
-		}
-		const calendar = renderExamCalendar(buildRegisteredExamCalendarEntries(getExamRows().map((row) => ({
-			info: parseExamRow(row),
-			subjectCode: getRowSubjectCode(row) ?? subjectCode
+		if (savedCount > 0) {
+			container.appendChild(renderSavedList(prefs, subjectCode));
+			container.appendChild(el("div", { class: "npu-inline" }, [button("Preview Saved", {
+				small: true,
+				title: "Highlight saved exam matches and enrollment buttons without clicking",
+				onClick: logged("exam preview", () => previewSavedExams())
+			}), button("Clear Preview", {
+				variant: "plain",
+				small: true,
+				onClick: () => {
+					clearExamPreview();
+					api.statusPanel.addMessage("info", "Exam preview cleared.");
+				}
+			})]));
+		} else container.appendChild(footnote("Use Save under an exam date to remember it."));
+		const calendar = renderExamCalendar(buildRegisteredExamCalendarEntries(getExamRows().map((examRow) => ({
+			info: parseExamRow(examRow),
+			subjectCode: getRowSubjectCode(examRow) ?? subjectCode
 		}))));
 		if (calendar) container.appendChild(calendar);
-		if (allPrefsEntries.length > 0) {
-			const toggleBtn = document.createElement("button");
-			toggleBtn.style.cssText = `${btnStyle} background: #37474f; color: white; margin-top: 6px; display: block;`;
-			toggleBtn.textContent = `Saved exams (${allPrefsEntries.length})`;
-			const allSavedDiv = document.createElement("div");
-			allSavedDiv.style.cssText = "display: none; padding: 6px; background: #0f2040; border-radius: 3px; margin-top: 4px; max-height: 120px; overflow-y: auto; font-size: 11px; color: #8baae0;";
-			for (const [code, pref] of allPrefsEntries) {
-				const row = document.createElement("div");
-				row.style.cssText = "padding: 2px 0; border-bottom: 1px solid #1a2a4a;";
-				const text = document.createElement("span");
-				text.textContent = `${code}: ${pref.date}`;
-				if (code === subjectCode) {
-					text.style.fontWeight = "bold";
-					text.style.color = "#5c9eff";
-				}
-				row.appendChild(text);
-				const removeBtn = document.createElement("button");
-				removeBtn.style.cssText = "margin-left: 8px; padding: 1px 6px; background: #c62828; color: white; border: none; border-radius: 2px; cursor: pointer; font-size: 10px;";
-				removeBtn.textContent = "x";
-				removeBtn.title = `Remove saved exam for ${code}`;
-				removeBtn.addEventListener("click", () => {
-					clearPreference(code).catch((err) => api?.logger.error("clear failed:", err));
-				});
-				row.appendChild(removeBtn);
-				allSavedDiv.appendChild(row);
-			}
-			toggleBtn.addEventListener("click", () => {
-				const isVisible = allSavedDiv.style.display !== "none";
-				allSavedDiv.style.display = isVisible ? "none" : "block";
-				toggleBtn.textContent = isVisible ? `Saved exams (${allPrefsEntries.length})` : `Hide saved exams`;
-			});
-			container.appendChild(toggleBtn);
-			container.appendChild(allSavedDiv);
-		}
 		const onSave = (sc, date, type, courseCode) => {
-			savePreferredExam(sc, date, type, courseCode).catch((err) => api?.logger.error("save exam pref failed:", err));
+			savePreferredExam(sc, date, type, courseCode).catch((err) => api.logger.error("save exam pref failed:", err));
 		};
-		const injectionStats = addSaveButtonsToRows(subjectCode, onSave);
+		const injectionStats = addSaveButtonsToRows(subjectCode, onSave, prefs);
 		watchTableForReRenders(subjectCode, onSave);
-		if (debugEnabled) {
-			const diagnosticsDiv = document.createElement("div");
-			diagnosticsDiv.style.cssText = "margin-top: 6px; font-size: 10px; color: #8baae0;";
-			diagnosticsDiv.textContent = `Rows detected: ${injectionStats.rowCount} | Save buttons injected: ${injectionStats.addedCount}`;
-			container.appendChild(diagnosticsDiv);
-			const overviewHintDiv = document.createElement("div");
-			overviewHintDiv.style.cssText = "margin-top: 4px; font-size: 10px; color: #6a7a8a;";
-			overviewHintDiv.textContent = subjectCode ? `Current subject: ${subjectCode}` : "Exam Rush scans visible subject tables for saved targets.";
-			container.appendChild(overviewHintDiv);
-		}
-		if (debugEnabled && subjectName) {
-			const subjectDiv = document.createElement("div");
-			subjectDiv.style.cssText = "margin-top: 4px; font-size: 10px; color: #6a7a8a;";
-			subjectDiv.textContent = `Subject: ${subjectName}`;
-			container.appendChild(subjectDiv);
-		}
+		if (isDebugEnabled()) container.appendChild(footnote([
+			`Rows detected: ${injectionStats.rowCount} | Save buttons injected: ${injectionStats.addedCount}`,
+			subjectCode ? `Current subject: ${subjectCode}` : "Exam Rush scans visible subject tables for saved targets.",
+			subjectName ? `Subject: ${subjectName}` : ""
+		].filter(Boolean).join(" · ")));
 		api.statusPanel.setModuleContentElement(container);
 	}
 	var EXAM_TABLE_WAIT_MS = 3e4;
@@ -5482,6 +5787,7 @@ mat-expansion-panel {
 				api.statusPanel.addMessage("warn", "Exam table did not load yet. Refresh after Neptun finishes loading.");
 				return;
 			}
+			await prepareRushTimer();
 			await renderModuleUI();
 			savedChoicesUnsub?.();
 			savedChoicesUnsub = api.bus.on("saved-choices:restored", () => {
@@ -5491,17 +5797,13 @@ mat-expansion-panel {
 			if (subjectCode) {
 				if ((await loadPreferences())[subjectCode]) api.logger.info(`found saved exam preference for ${subjectCode}, ready to auto-enroll`);
 			}
-			if (api.statusPanel.getExamRushMode()) {
-				api.logger.info("Exam Rush Mode active - scanning visible exam tables for saved targets");
-				api.statusPanel.addMessage("info", "Scanning visible exam tables...");
-				await delay(EXAM_RUSH_SETTLE_MS);
-				autoEnrollSaved().catch((err) => api.logger.error("rush exam auto-enroll failed:", err));
-			}
+			await startRushTimer({ untimedSettleMs: EXAM_RUSH_SETTLE_MS });
 			api.logger.info("initialized on exam page");
 		},
 		dispose() {
 			setIsDisposed(true);
 			setIsEnrollmentInProgress(false);
+			stopRushTimer();
 			savedChoicesUnsub?.();
 			savedChoicesUnsub = null;
 			const timer = getDebounceTimer();
@@ -5513,9 +5815,10 @@ mat-expansion-panel {
 			setTableObserver(null);
 			clearExamPreview();
 			clearHighlights();
+			resetSavedButtonPrefs();
 			document.querySelectorAll(".npu-exam-save-btn").forEach((b) => b.remove());
 			document.querySelectorAll(".npu-exam-save-slot").forEach((slot) => slot.remove());
-			document.querySelectorAll(".npu-exam-retry-btn").forEach((b) => b.remove());
+			document.querySelectorAll(".npu-exam-retry").forEach((host) => host.remove());
 			setCachedSubjectCode(void 0);
 			setApi(null);
 		}
@@ -5656,95 +5959,63 @@ mat-expansion-panel {
 	async function resetConsent(storage) {
 		await storage.setForDomain(CONSENT_KEY, false);
 	}
+	var CONSENT_POINTS = [
+		{
+			bold: "Session keep-alive is best-effort",
+			rest: "; Neptun may still force logout during course or exam rushes"
+		},
+		{
+			bold: "Clicks course controls",
+			rest: " when you ask it to enroll saved selections"
+		},
+		{
+			bold: "Clicks exam controls",
+			rest: " when you ask it to enroll saved exam dates"
+		},
+		{
+			bold: "May conflict with rules",
+			rest: " at your university or faculty"
+		}
+	];
 	function showConsentDialog(version) {
 		return new Promise((resolve) => {
-			const overlay = document.createElement("div");
-			overlay.id = "npu-consent-overlay";
-			overlay.style.cssText = `
-      position: fixed;
-      inset: 0;
-      z-index: 999999;
-      background: rgba(0, 0, 0, 0.6);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-family: system-ui, -apple-system, sans-serif;
-    `;
-			const dialog = document.createElement("div");
-			dialog.style.cssText = `
-      background: #16213e;
-      border: 1px solid #2a2a4a;
-      border-radius: 12px;
-      padding: 24px 28px;
-      max-width: 440px;
-      width: 90%;
-      color: #e0e0e0;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-    `;
-			const titleSection = document.createElement("div");
-			titleSection.style.cssText = "text-align: center; margin-bottom: 16px;";
-			const titleSpan = document.createElement("span");
-			titleSpan.style.cssText = "font-size: 24px; font-weight: 700; color: #5c9eff;";
-			titleSpan.textContent = "Neptun PowerUp!";
-			titleSection.appendChild(titleSpan);
-			const versionDiv = document.createElement("div");
-			versionDiv.style.cssText = "font-size: 12px; color: #9e9e9e; margin-top: 4px;";
-			versionDiv.textContent = `v${version}`;
-			titleSection.appendChild(versionDiv);
-			dialog.appendChild(titleSection);
-			const ackParagraph = document.createElement("div");
-			ackParagraph.style.cssText = "font-size: 13px; color: #bbb; margin-bottom: 14px;";
-			ackParagraph.textContent = "Before using NPU, please confirm that you understand what it does:";
-			dialog.appendChild(ackParagraph);
-			const bulletList = document.createElement("ul");
-			bulletList.style.cssText = "font-size: 12px; color: #ccc; line-height: 1.8; padding-left: 18px; margin: 0 0 16px 0;";
-			for (const bullet of [
-				{
-					bold: "Session keep-alive is best-effort",
-					rest: "; Neptun may still force logout during course or exam rushes"
-				},
-				{
-					bold: "Clicks course controls",
-					rest: " when you ask it to enroll saved selections"
-				},
-				{
-					bold: "Clicks exam controls",
-					rest: " when you ask it to enroll saved exam dates"
-				},
-				{
-					bold: "May conflict with rules",
-					rest: " at your university or faculty"
-				}
-			]) {
-				const li = document.createElement("li");
-				const strong = document.createElement("strong");
-				strong.style.cssText = "color: #ff9800;";
-				strong.textContent = bullet.bold;
-				li.appendChild(strong);
-				li.appendChild(document.createTextNode(bullet.rest));
-				bulletList.appendChild(li);
-			}
-			dialog.appendChild(bulletList);
-			const liabilityBox = document.createElement("div");
-			liabilityBox.style.cssText = "font-size: 11px; color: #9e9e9e; margin-bottom: 18px; padding: 8px 10px; background: #1a1a2e; border-radius: 6px; border-left: 3px solid #ff9800;";
-			liabilityBox.textContent = "Use it only if it is allowed for your account. You are responsible for the result.";
-			dialog.appendChild(liabilityBox);
-			const btnContainer = document.createElement("div");
-			btnContainer.style.cssText = "display: flex; gap: 10px; justify-content: center;";
-			const acceptBtn = document.createElement("button");
-			acceptBtn.style.cssText = "padding: 8px 28px; background: #5c9eff; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600;";
-			acceptBtn.textContent = "Accept";
-			const declineBtn = document.createElement("button");
-			declineBtn.style.cssText = "padding: 8px 28px; background: transparent; color: #9e9e9e; border: 1px solid #2a2a4a; border-radius: 6px; cursor: pointer; font-size: 13px;";
-			declineBtn.textContent = "Decline";
-			btnContainer.appendChild(acceptBtn);
-			btnContainer.appendChild(declineBtn);
-			dialog.appendChild(btnContainer);
-			const footerNote = document.createElement("div");
-			footerNote.style.cssText = "text-align: center; margin-top: 12px; font-size: 10px; color: #666;";
-			footerNote.textContent = "You can show this prompt again from Settings.";
-			dialog.appendChild(footerNote);
-			overlay.appendChild(dialog);
+			const acceptBtn = button("Accept", {
+				variant: "filled",
+				block: true
+			});
+			const declineBtn = button("Decline", {
+				variant: "gray",
+				block: true
+			});
+			const overlay = el("div", {
+				id: "npu-consent-overlay",
+				class: "npu-overlay"
+			}, [el("div", { class: "npu-sheet npu-material" }, [
+				el("div", {
+					class: "npu-sheet-title",
+					text: "Neptun PowerUp!"
+				}),
+				el("div", {
+					class: "npu-footnote",
+					text: `v${version}`,
+					attrs: { style: "text-align:center" }
+				}),
+				el("p", {
+					text: "Before using NPU, please confirm that you understand what it does:",
+					attrs: { style: "margin: 14px 0 0" }
+				}),
+				el("ul", {}, CONSENT_POINTS.map((point) => el("li", {}, [el("strong", { text: point.bold }), point.rest]))),
+				card([footnote("Use it only if it is allowed for your account. You are responsible for the result.")], {
+					padded: true,
+					class: "is-warning"
+				}),
+				el("div", { class: "npu-sheet-actions" }, [acceptBtn, declineBtn]),
+				el("div", {
+					class: "npu-footnote",
+					text: "You can show this prompt again from Settings.",
+					attrs: { style: "text-align:center; margin-top: 10px" }
+				})
+			])]);
 			function cleanup(accepted) {
 				overlay.remove();
 				resolve(accepted);
@@ -5759,63 +6030,6 @@ mat-expansion-panel {
 			acceptBtn.addEventListener("click", () => cleanup(true));
 			declineBtn.addEventListener("click", () => cleanup(false));
 		});
-	}
-	var RUSH_PATHS = {
-		course: "subjects/registration",
-		exam: "exams/overview/registration"
-	};
-	var REDIRECT_COUNT_KEY = "npu:rushRedirectCount";
-	var MAX_REDIRECTS = 2;
-	function hasAccessToken() {
-		try {
-			return Boolean(sessionStorage.getItem(SESSION_STORAGE_KEYS.accessToken));
-		} catch {
-			return false;
-		}
-	}
-	function getPortalPrefix(pathname = window.location.pathname) {
-		return pathname.split("/")[1] || "hallgatoi";
-	}
-	function buildRushUrl(kind, pathname, origin) {
-		return `${origin}/${getPortalPrefix(pathname)}/${RUSH_PATHS[kind]}`;
-	}
-	function isOnRushPage(kind, path) {
-		return path.includes(`/${RUSH_PATHS[kind]}`);
-	}
-	function isOnLoginPage(path) {
-		return path.endsWith("/login") || path === "/login";
-	}
-	function readRedirectCount() {
-		try {
-			const raw = sessionStorage.getItem(REDIRECT_COUNT_KEY);
-			const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
-			return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-		} catch {
-			return 0;
-		}
-	}
-	function noteRedirect() {
-		try {
-			sessionStorage.setItem(REDIRECT_COUNT_KEY, String(readRedirectCount() + 1));
-		} catch {}
-	}
-	function clearRedirectBudget() {
-		try {
-			sessionStorage.removeItem(REDIRECT_COUNT_KEY);
-		} catch {}
-	}
-	function decideRushRedirect(kind, path, authenticated, redirectCount = readRedirectCount(), origin = window.location.origin) {
-		if (isOnRushPage(kind, path)) return { action: "already-there" };
-		if (!authenticated || isOnLoginPage(path)) return { action: "wait-for-login" };
-		if (redirectCount >= MAX_REDIRECTS) return { action: "budget-exhausted" };
-		return {
-			action: "navigate",
-			url: buildRushUrl(kind, path, origin)
-		};
-	}
-	function performRushRedirect(url) {
-		noteRedirect();
-		window.location.href = url;
 	}
 	var SAVED_CHOICES_SCHEMA = "npu.saved-choices.v1";
 	var COURSE_SELECTIONS_KEY = "courseSelections";
@@ -6026,7 +6240,7 @@ mat-expansion-panel {
 		const bus = createEventBus();
 		const rushStorage = createStorageService(gmStorage, domain);
 		if (!await hasConsent(rushStorage)) {
-			if (await showConsentDialog(typeof GM !== "undefined" && GM.info?.script?.version ? GM.info.script.version : "dev")) {
+			if (await showConsentDialog(getScriptVersion())) {
 				await storeConsent(rushStorage);
 				logger.info("consent accepted");
 			} else {
