@@ -1,3 +1,5 @@
+import { normalizeText, pad2 } from '../../utils/text'
+
 export interface ParsedExamDate {
   raw: string
   day: string
@@ -24,17 +26,6 @@ const HUNGARIAN_MONTHS: Record<string, number> = {
 
 const HUNGARIAN_DATE_RE = /(\d{4})\.\s*([A-Za-z\u00c0-\u017f]+)\s+(\d{1,2})\.\s*(\d{1,2}):(\d{2})/i
 const NUMERIC_DATE_RE = /(\d{4})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})\.?\s+(\d{1,2}):(\d{2})/
-
-function pad2(value: number): string {
-  return value < 10 ? `0${value}` : `${value}`
-}
-
-function normalizeMonthName(value: string): string {
-  return value
-    .toLocaleLowerCase('hu-HU')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-}
 
 function buildParsedDate(
   raw: string,
@@ -83,7 +74,7 @@ export function parseExamDateText(text: string): ParsedExamDate | null {
   const hungarianMatch = normalizedText.match(HUNGARIAN_DATE_RE)
   if (hungarianMatch) {
     const [, rawYear, rawMonth, rawDay, rawHour, rawMinute] = hungarianMatch
-    const month = HUNGARIAN_MONTHS[normalizeMonthName(rawMonth)]
+    const month = HUNGARIAN_MONTHS[normalizeText(rawMonth)]
     if (!month) return null
 
     return buildParsedDate(

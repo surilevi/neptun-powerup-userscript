@@ -1,7 +1,7 @@
-import type { ExamPreferences, ExamRegistrationState, ExamRowInfo } from './state'
+import { card, clearChildren, el, row } from '../../ui/dom'
+import type { ExamRowInfo } from './state'
 import { parseExamDateText, type ParsedExamDate } from './date'
-
-export type ExamCalendarSource = 'saved' | 'registered'
+import { pad2 } from '../../utils/text'
 
 export interface ExamCalendarEntry {
   id: string
@@ -10,8 +10,6 @@ export interface ExamCalendarEntry {
   parsed: ParsedExamDate
   type: string
   courseCode: string
-  source: ExamCalendarSource
-  registrationState?: ExamRegistrationState
 }
 
 const MONTH_LABELS = [
@@ -32,10 +30,7 @@ const MONTH_LABELS = [
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 function todayKey(now: Date): string {
-  const year = now.getFullYear()
-  const month = now.getMonth() + 1
-  const day = now.getDate()
-  return `${year}-${month < 10 ? `0${month}` : month}-${day < 10 ? `0${day}` : day}`
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
 }
 
 function compareEntries(a: ExamCalendarEntry, b: ExamCalendarEntry): number {
@@ -44,10 +39,6 @@ function compareEntries(a: ExamCalendarEntry, b: ExamCalendarEntry): number {
     a.parsed.time.localeCompare(b.parsed.time) ||
     a.subjectCode.localeCompare(b.subjectCode)
   )
-}
-
-function entryKey(entry: ExamCalendarEntry): string {
-  return `${entry.subjectCode}|${entry.parsed.day}|${entry.parsed.time}`
 }
 
 function getInitialMonth(entries: ExamCalendarEntry[], now: Date): { year: number; month: number } {
@@ -84,27 +75,6 @@ function groupByDay(entries: ExamCalendarEntry[]): Map<string, ExamCalendarEntry
   return map
 }
 
-export function buildSavedExamCalendarEntries(prefs: ExamPreferences): ExamCalendarEntry[] {
-  const entries: ExamCalendarEntry[] = []
-
-  for (const [subjectCode, pref] of Object.entries(prefs)) {
-    const parsed = parseExamDateText(pref.date)
-    if (!parsed) continue
-
-    entries.push({
-      id: `saved:${subjectCode}:${parsed.day}:${parsed.time}`,
-      subjectCode,
-      rawDate: pref.date,
-      parsed,
-      type: pref.type,
-      courseCode: pref.courseCode,
-      source: 'saved',
-    })
-  }
-
-  return entries.sort(compareEntries)
-}
-
 export function buildRegisteredExamCalendarEntries(
   rows: Array<{ info: ExamRowInfo; subjectCode: string | null }>,
 ): ExamCalendarEntry[] {
@@ -123,28 +93,14 @@ export function buildRegisteredExamCalendarEntries(
       parsed,
       type: info.type,
       courseCode: info.courseCode,
-      source: 'registered',
-      registrationState: info.registrationState,
     })
   }
 
   return entries.sort(compareEntries)
 }
 
-export function mergeExamCalendarEntries(
-  savedEntries: ExamCalendarEntry[],
-  registeredEntries: ExamCalendarEntry[],
-): ExamCalendarEntry[] {
-  const merged = new Map<string, ExamCalendarEntry>()
-  for (const entry of savedEntries) {
-    merged.set(entryKey(entry), entry)
-  }
-
-  for (const entry of registeredEntries) {
-    merged.set(entryKey(entry), entry)
-  }
-
-  return Array.from(merged.values()).sort(compareEntries)
+function dayKey(year: number, month: number, day: number): string {
+  return `${year}-${pad2(month)}-${pad2(day)}`
 }
 
 export function renderExamCalendar(
@@ -159,131 +115,73 @@ export function renderExamCalendar(
   let selectedDay =
     entries.find((entry) => entry.parsed.day >= today)?.parsed.day ?? entries[0]?.parsed.day
 
-  const root = document.createElement('div')
-  root.style.cssText =
-    'margin-top: 8px; padding: 7px; background: #0f2040; border-radius: 4px; color: #d9e7ff;'
+  const title = el('div', { class: 'npu-cal-title' })
+  const prevBtn = el('button', { class: 'npu-icon-btn', text: '\u2039', title: 'Previous month' })
+  const nextBtn = el('button', { class: 'npu-icon-btn', text: '\u203A', title: 'Next month' })
+  prevBtn.type = 'button'
+  nextBtn.type = 'button'
+  const grid = el('div', { class: 'npu-cal-grid' })
+  const details = el('div', { class: 'npu-cal-details' })
 
-  const label = document.createElement('div')
-  label.style.cssText =
-    'font-size: 10px; color: #8baae0; margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px;'
-  label.textContent = 'Registered exams'
-  root.appendChild(label)
-
-  const header = document.createElement('div')
-  header.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px;'
-
-  const title = document.createElement('div')
-  title.style.cssText = 'font-weight: 700; color: #5c9eff; font-size: 11px; flex: 1;'
-
-  const prevBtn = document.createElement('button')
-  const nextBtn = document.createElement('button')
-  for (const btn of [prevBtn, nextBtn]) {
-    btn.type = 'button'
-    btn.style.cssText =
-      'width: 24px; height: 22px; border: 1px solid #2c4875; background: #162d55; color: #d9e7ff; border-radius: 3px; cursor: pointer; font-size: 12px; line-height: 1;'
-  }
-  prevBtn.textContent = '<'
-  prevBtn.title = 'Previous month'
-  nextBtn.textContent = '>'
-  nextBtn.title = 'Next month'
-
-  header.appendChild(prevBtn)
-  header.appendChild(title)
-  header.appendChild(nextBtn)
-  root.appendChild(header)
-
-  const grid = document.createElement('div')
-  grid.style.cssText = 'display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;'
-  root.appendChild(grid)
-
-  const details = document.createElement('div')
-  details.style.cssText =
-    'margin-top: 7px; border-top: 1px solid #1a3560; padding-top: 6px; max-height: 88px; overflow-y: auto;'
-  root.appendChild(details)
+  const root = el('div', { class: 'npu-stack' }, [
+    el('div', { class: 'npu-section-label', text: 'Registered exams' }),
+    card([el('div', { class: 'npu-cal-head' }, [title, prevBtn, nextBtn]), grid, details]),
+  ])
 
   function renderDetails(): void {
-    while (details.firstChild) details.removeChild(details.firstChild)
-
+    clearChildren(details)
     const dayEntries = selectedDay ? (entriesByDay.get(selectedDay) ?? []) : []
     if (dayEntries.length === 0) {
-      const empty = document.createElement('div')
-      empty.style.cssText = 'font-size: 10px; color: #8baae0;'
-      empty.textContent = 'No exam selected.'
-      details.appendChild(empty)
+      details.appendChild(row(el('span', { class: 'npu-footnote', text: 'No exam selected.' })))
       return
     }
 
     for (const entry of dayEntries) {
-      const row = document.createElement('div')
-      row.style.cssText =
-        'display: grid; grid-template-columns: auto 1fr auto; gap: 5px; align-items: baseline; padding: 2px 0; font-size: 10px;'
-
-      const time = document.createElement('span')
-      time.style.cssText = 'color: #ffffff; font-weight: 700;'
-      time.textContent = entry.parsed.time
-      row.appendChild(time)
-
-      const label = document.createElement('span')
-      label.style.cssText = 'color: #b7cdf8; overflow-wrap: anywhere;'
-      label.textContent = `${entry.subjectCode}${entry.courseCode ? ` (${entry.courseCode})` : ''}`
-      row.appendChild(label)
-
-      const badge = document.createElement('span')
-      badge.style.cssText = `color: ${entry.source === 'registered' ? '#7de38b' : '#80b8ff'}; font-weight: 700;`
-      badge.textContent = entry.source === 'registered' ? 'Registered' : 'Saved'
-      row.appendChild(badge)
-
-      details.appendChild(row)
+      details.appendChild(
+        row(
+          el('span', { class: 'npu-row-title npu-inline' }, [
+            el('span', { class: 'npu-text-strong npu-mono', text: entry.parsed.time }),
+            el('span', {
+              text: `${entry.subjectCode}${entry.courseCode ? ` (${entry.courseCode})` : ''}`,
+            }),
+          ]),
+          el('span', {
+            class: 'npu-footnote npu-text-ok',
+            text: 'Registered',
+          }),
+        ),
+      )
     }
   }
 
   function renderMonth(): void {
     title.textContent = `${MONTH_LABELS[month - 1]} ${year}`
-    while (grid.firstChild) grid.removeChild(grid.firstChild)
+    clearChildren(grid)
 
     for (const label of WEEKDAY_LABELS) {
-      const cell = document.createElement('div')
-      cell.style.cssText = 'font-size: 9px; color: #8baae0; text-align: center; font-weight: 700;'
-      cell.textContent = label
-      grid.appendChild(cell)
+      grid.appendChild(el('div', { class: 'npu-cal-weekday', text: label }))
     }
-
     for (let i = 0; i < getMonthStartOffset(year, month); i++) {
-      grid.appendChild(document.createElement('div'))
+      grid.appendChild(el('div'))
     }
 
     for (let day = 1; day <= getDaysInMonth(year, month); day++) {
-      const key = `${year}-${month < 10 ? `0${month}` : month}-${day < 10 ? `0${day}` : day}`
+      const key = dayKey(year, month, day)
       const dayEntries = entriesByDay.get(key) ?? []
-      const hasRegistered = dayEntries.some((entry) => entry.source === 'registered')
-      const hasSaved = dayEntries.some((entry) => entry.source === 'saved')
-      const isSelected = selectedDay === key
-      const isToday = today === key
+      const classes = ['npu-cal-day']
+      if (dayEntries.length === 0) classes.push('is-muted')
+      if (selectedDay === key) classes.push('is-selected')
+      if (today === key) classes.push('is-today')
 
-      const btn = document.createElement('button')
+      const marks = el('span', { class: 'npu-cal-marks' }, [
+        dayEntries.length > 0 && el('span', { class: 'npu-cal-mark is-registered' }),
+      ])
+      const btn = el('button', { class: classes.join(' ') }, [
+        el('span', { text: `${day}` }),
+        marks,
+      ])
       btn.type = 'button'
-      btn.style.cssText = [
-        'height: 25px',
-        'border-radius: 3px',
-        'border: 1px solid transparent',
-        'font-size: 10px',
-        'font-weight: 700',
-        'cursor: pointer',
-        'letter-spacing: 0',
-        dayEntries.length > 0 ? 'color: #ffffff' : 'color: #9db3d6',
-        hasRegistered
-          ? 'background: #1f5f45'
-          : hasSaved
-            ? 'background: #173f72'
-            : 'background: #172846',
-        isSelected ? 'border-color: #ffffff' : isToday ? 'border-color: #ffcf66' : '',
-      ]
-        .filter(Boolean)
-        .join(';')
-      btn.textContent = `${day}`
-      btn.title = dayEntries
-        .map((entry) => `${entry.parsed.time} ${entry.subjectCode} (${entry.source})`)
-        .join('\n')
+      btn.title = dayEntries.map((entry) => `${entry.parsed.time} ${entry.subjectCode}`).join('\n')
       btn.addEventListener('click', () => {
         selectedDay = key
         renderMonth()
