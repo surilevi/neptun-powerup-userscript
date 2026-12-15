@@ -6,10 +6,10 @@ import {
   parseExamRow,
 } from './dom'
 import { isElementAvailable } from '../../utils/element-availability'
+import { ensureStyles } from '../../ui/styles'
 import { getApi } from './state'
 import { loadPreferences } from './storage'
 
-const PREVIEW_STYLE_ID = 'npu-exam-preview-style'
 const PREVIEW_ATTRIBUTE = 'data-npu-exam-preview'
 let previewInFlight: Promise<ExamPreviewResult> | null = null
 
@@ -21,32 +21,6 @@ export interface ExamPreviewResult {
   enrollmentButtons: number
   availableEnrollmentButtons: number
   missing: string[]
-}
-
-function ensurePreviewStyle(): void {
-  if (document.getElementById(PREVIEW_STYLE_ID)) return
-
-  const style = document.createElement('style')
-  style.id = PREVIEW_STYLE_ID
-  style.textContent = `
-    [${PREVIEW_ATTRIBUTE}="row"] {
-      box-shadow: inset 4px 0 0 #4f8cff !important;
-      background: rgba(79, 140, 255, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="enrollment-button"] {
-      outline: 3px solid #ffb020 !important;
-      outline-offset: 2px !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-row"] {
-      box-shadow: inset 4px 0 0 #d64545 !important;
-      background: rgba(214, 69, 69, 0.12) !important;
-    }
-    [${PREVIEW_ATTRIBUTE}="unavailable-enrollment-button"] {
-      outline: 3px solid #d64545 !important;
-      outline-offset: 2px !important;
-    }
-  `
-  document.head.appendChild(style)
 }
 
 export function clearExamPreview(): void {
@@ -61,7 +35,7 @@ async function runExamPreview(): Promise<ExamPreviewResult> {
   const entries = Object.entries(preferences)
 
   clearExamPreview()
-  ensurePreviewStyle()
+  ensureStyles()
 
   const result: ExamPreviewResult = {
     savedExams: entries.length,

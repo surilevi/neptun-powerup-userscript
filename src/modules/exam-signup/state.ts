@@ -22,8 +22,8 @@ export interface ExamRowInfo {
 }
 
 export const STORAGE_KEY = 'examPreferences'
-export const HIGHLIGHT_STYLE =
-  'background-color: rgba(76, 175, 80, 0.15) !important; border-left: 3px solid #4caf50 !important;'
+/** Class on the saved exam's row; styled in src/ui/styles.ts. */
+export const HIGHLIGHT_CLASS = 'npu-row-highlight'
 
 let api: ModuleApi | null = null
 let tableObserver: MutationObserver | null = null

@@ -1,48 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { loadPreferences } from '../../src/modules/exam-signup/storage'
 import { setApi } from '../../src/modules/exam-signup/state'
-import type { ModuleApi } from '../../src/types/modules'
-
-function createMockApi(rawPrefs: unknown): ModuleApi {
-  const getForDomain: ModuleApi['storage']['getForDomain'] = async <T>() => rawPrefs as T
-
-  return {
-    bus: {
-      emit: vi.fn(),
-      on: vi.fn(() => () => {}),
-      off: vi.fn(),
-    },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain,
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
-}
+import { createMockApi } from '../helpers/mock-api'
 
 describe('exam-signup storage', () => {
   afterEach(() => {
@@ -52,10 +11,14 @@ describe('exam-signup storage', () => {
   it('normalizes saved dates that include visible registration status text', async () => {
     setApi(
       createMockApi({
-        BMEVESAA010: {
-          date: '2026. június 4. 13:00 Felvéve',
-          type: 'Írásbeli',
-          courseCode: '10',
+        domainStorage: {
+          examPreferences: {
+            BMEVESAA010: {
+              date: '2026. június 4. 13:00 Felvéve',
+              type: 'Írásbeli',
+              courseCode: '10',
+            },
+          },
         },
       }),
     )

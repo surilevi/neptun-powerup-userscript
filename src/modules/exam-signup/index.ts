@@ -9,12 +9,12 @@ import {
   setCachedSubjectCode,
   setIsEnrollmentInProgress,
 } from './state'
-import { getSubjectCode, clearHighlights } from './dom'
+import { getSubjectCode, clearHighlights, resetSavedButtonPrefs } from './dom'
 import { loadPreferences } from './storage'
-import { waitForExamTable, autoEnrollSaved } from './enroll'
+import { waitForExamTable } from './enroll'
 import { renderModuleUI } from './ui'
 import { clearExamPreview } from './preview'
-import { delay } from '../../utils/async'
+import { prepareRushTimer, startRushTimer, stopRushTimer } from './rush-timer'
 
 const EXAM_TABLE_WAIT_MS = 30_000
 const EXAM_RUSH_SETTLE_MS = 2_000
@@ -45,6 +45,7 @@ export const examSignupModule: NpuModule = {
       return
     }
 
+    await prepareRushTimer()
     await renderModuleUI()
     savedChoicesUnsub?.()
     savedChoicesUnsub = api.bus.on('saved-choices:restored', () => {
@@ -59,13 +60,9 @@ export const examSignupModule: NpuModule = {
       }
     }
 
-    const rushOn = api.statusPanel.getExamRushMode()
-    if (rushOn) {
-      api.logger.info('Exam Rush Mode active - scanning visible exam tables for saved targets')
-      api.statusPanel.addMessage('info', 'Scanning visible exam tables...')
-      await delay(EXAM_RUSH_SETTLE_MS)
-      autoEnrollSaved().catch((err) => api.logger.error('rush exam auto-enroll failed:', err))
-    }
+    // An armed rush with a future opening time waits on this page and fires at
+    // that moment; without one it keeps its original run-on-load behaviour.
+    await startRushTimer({ untimedSettleMs: EXAM_RUSH_SETTLE_MS })
 
     api.logger.info('initialized on exam page')
   },
@@ -73,6 +70,7 @@ export const examSignupModule: NpuModule = {
   dispose(): void {
     setIsDisposed(true)
     setIsEnrollmentInProgress(false)
+    stopRushTimer()
     savedChoicesUnsub?.()
     savedChoicesUnsub = null
     const timer = getDebounceTimer()
@@ -84,9 +82,10 @@ export const examSignupModule: NpuModule = {
     setTableObserver(null)
     clearExamPreview()
     clearHighlights()
+    resetSavedButtonPrefs()
     document.querySelectorAll('.npu-exam-save-btn').forEach((b) => b.remove())
     document.querySelectorAll('.npu-exam-save-slot').forEach((slot) => slot.remove())
-    document.querySelectorAll('.npu-exam-retry-btn').forEach((b) => b.remove())
+    document.querySelectorAll('.npu-exam-retry').forEach((host) => host.remove())
     setCachedSubjectCode(undefined)
     setApi(null)
   },

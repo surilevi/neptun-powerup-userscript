@@ -8,11 +8,13 @@ import {
   setDebounceTimer,
   getIsDisposed,
   getIsEnrollmentInProgress,
-  HIGHLIGHT_STYLE,
+  HIGHLIGHT_CLASS,
 } from './state'
-import type { ExamRowInfo } from './state'
+import type { ExamPreferences, ExamRowInfo } from './state'
+import { ensureStyles } from '../../ui/styles'
 import { extractExamDateText } from './date'
 import { extractSubjectCodeFromText } from '../../utils/subject-code'
+import { normalizeText } from '../../utils/text'
 
 function getSubjectCodeFromElements(elements: Array<Element | null | undefined>): string | null {
   for (const element of elements) {
@@ -57,26 +59,18 @@ function getCellText(cell: Element | null | undefined): string {
 function getEnrollmentButton(row: HTMLTableRowElement): HTMLButtonElement | null {
   const buttons = Array.from(row.querySelectorAll('button')) as HTMLButtonElement[]
 
-  const submitButton = buttons.find((button) => {
-    const text = (button.textContent ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
-    return text.includes('felv')
-  })
+  const submitButton = buttons.find((button) =>
+    normalizeText(button.textContent ?? '').includes('felv'),
+  )
 
   return submitButton ?? null
-}
-
-function normalizeStatusText(text: string): string {
-  return text
-    .toLocaleLowerCase('hu-HU')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
 }
 
 function getButtonTexts(root: Element | null | undefined): string[] {
   if (!root) return []
 
   return Array.from(root.querySelectorAll('button'))
-    .map((button) => normalizeStatusText(button.textContent ?? '').trim())
+    .map((button) => normalizeText(button.textContent ?? '').trim())
     .filter(Boolean)
 }
 
@@ -86,7 +80,7 @@ function getRegistrationState(
   date: string,
   felvetelBtn: HTMLButtonElement | null,
 ): ExamRowInfo['registrationState'] {
-  const dateCellStatusText = normalizeStatusText((cellTexts[0] ?? '').replace(date, ' '))
+  const dateCellStatusText = normalizeText((cellTexts[0] ?? '').replace(date, ' '))
   const actionButtonTexts = getButtonTexts(cells[cells.length - 1])
 
   if (
@@ -270,11 +264,23 @@ export interface SaveButtonInjectionStats {
   rowCount: number
 }
 
+type SaveHandler = (subjectCode: string, date: string, type: string, courseCode: string) => void
+
+/** The saved choices the Save buttons last rendered against, reused by re-renders. */
+let savedPrefsForButtons: ExamPreferences = {}
+
+export function resetSavedButtonPrefs(): void {
+  savedPrefsForButtons = {}
+}
+
 export function addSaveButtonsToRows(
   subjectCode: string | null,
-  onSave: (subjectCode: string, date: string, type: string, courseCode: string) => void,
+  onSave: SaveHandler,
+  savedPrefs?: ExamPreferences,
 ): SaveButtonInjectionStats {
   const api = getApi()
+  if (savedPrefs) savedPrefsForButtons = savedPrefs
+  ensureStyles()
 
   // Remove any previously added save buttons
   document.querySelectorAll('.npu-exam-save-btn').forEach((b) => b.remove())
@@ -308,16 +314,17 @@ export function addSaveButtonsToRows(
     firstCell.setAttribute('data-npu-save-host', 'true')
     ;(firstCell as HTMLElement).style.position = 'relative'
 
+    const isSaved = savedPrefsForButtons[resolvedSubjectCode]?.date === info.date
     const saveSlot = document.createElement('div')
-    saveSlot.className = 'npu-exam-save-slot'
-    saveSlot.style.cssText = 'position: absolute; top: 8px; right: 8px; z-index: 3;'
+    saveSlot.className = 'npu-exam-save-slot npu-row-save-slot'
 
     const saveBtn = document.createElement('button')
-    saveBtn.className = 'npu-exam-save-btn'
-    saveBtn.style.cssText =
-      'padding: 2px 8px; background: #f6faff; color: #0f5bd8; border: 1px solid #b7cdf8; border-radius: 4px; cursor: pointer; font-size: 10px; font-weight: 600; letter-spacing: 0; box-shadow: none;'
-    saveBtn.textContent = 'Save'
-    saveBtn.title = `Save "${info.date}" as preferred exam date for ${resolvedSubjectCode}`
+    saveBtn.type = 'button'
+    saveBtn.className = `npu-exam-save-btn npu-row-save${isSaved ? ' is-saved' : ''}`
+    saveBtn.textContent = isSaved ? 'Saved' : 'Save'
+    saveBtn.title = isSaved
+      ? `Saved as the exam date for ${resolvedSubjectCode}`
+      : `Save "${info.date}" as preferred exam date for ${resolvedSubjectCode}`
     saveBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       onSave(resolvedSubjectCode, info.date, info.type, info.courseCode)
@@ -349,7 +356,7 @@ function isOwnInjectedNode(node: Node): boolean {
 
 function scheduleSaveButtonRefresh(
   subjectCode: string | null,
-  onSave: (subjectCode: string, date: string, type: string, courseCode: string) => void,
+  onSave: SaveHandler,
   delayMs: number,
 ): void {
   const currentTimer = getDebounceTimer()
@@ -370,10 +377,7 @@ function scheduleSaveButtonRefresh(
   )
 }
 
-export function watchTableForReRenders(
-  subjectCode: string | null,
-  onSave: (subjectCode: string, date: string, type: string, courseCode: string) => void,
-): void {
+export function watchTableForReRenders(subjectCode: string | null, onSave: SaveHandler): void {
   const api = getApi()
   getTableObserver()?.disconnect()
   const timer = getDebounceTimer()
@@ -422,7 +426,7 @@ export function highlightSavedRow(pref: { date: string }): void {
   for (const row of rows) {
     const info = parseExamRow(row)
     if (info.date === pref.date) {
-      row.setAttribute('style', HIGHLIGHT_STYLE)
+      row.classList.add(HIGHLIGHT_CLASS)
       row.setAttribute('data-npu-highlighted', 'true')
     }
   }
@@ -431,7 +435,7 @@ export function highlightSavedRow(pref: { date: string }): void {
 export function clearHighlights(): void {
   const highlighted = document.querySelectorAll('[data-npu-highlighted]')
   highlighted.forEach((el) => {
-    ;(el as HTMLElement).removeAttribute('style')
+    el.classList.remove(HIGHLIGHT_CLASS)
     el.removeAttribute('data-npu-highlighted')
   })
 }

@@ -16,20 +16,71 @@ import { loadPreferences } from './storage'
 import type { ExamPreferences, ExamRowInfo } from './state'
 import { waitForRequestComplete } from '../../utils/xhr'
 import { SESSION_STORAGE_KEYS } from '../../types/neptun-api'
+import { addedMarker, newNotificationText, readNotificationState } from '../../utils/notifications'
+import { EXAM_RUSH_TIMING } from './schedule'
+import { button, el } from '../../ui/dom'
 
 interface SavedExamTarget {
   subjectCode: string
   pref: ExamPreferences[string]
 }
 
+/**
+ * - `submitted`: Neptun accepted the sign-up (2xx) or the row now shows it as taken.
+ * - `rejected`: Neptun said no for a reason that will not change by retrying.
+ * - `retryable`: no definitive reason; worth another try while the rush window lasts.
+ * - `stopped`: the page or module went away mid-attempt.
+ */
+type AttemptOutcome = 'submitted' | 'rejected' | 'retryable' | 'stopped'
+
 interface EnrollmentAttemptResult {
-  failed: boolean
-  submitted: boolean
-  shouldStop: boolean
+  outcome: AttemptOutcome
+  reason?: string
+  /**
+   * Neptun said registration is not open. That answer holds for every exam, so
+   * the rest of the round is skipped instead of collecting the same refusal.
+   */
+  notOpen?: boolean
 }
 
-const CONFIRM_BUTTON_WAIT_MS = 5000
-const CONFIRM_BUTTON_POLL_MS = 50
+export interface AutoEnrollOptions {
+  /**
+   * Epoch ms until which a target without a definitive rejection is retried.
+   * Only a timed Exam Rush sets this; a manual run tries each target once.
+   */
+  retryUntil?: number
+}
+
+/**
+ * Reasons that a later retry cannot fix. Everything else seen right after the
+ * window opens — "no registration period yet", generic errors, overload — is
+ * treated as transient while the retry window lasts.
+ *
+ * Normalized: lower case, no diacritics.
+ */
+const DEFINITIVE_REJECTION_MARKERS = [
+  'betelt',
+  'megtelt',
+  'nincs szabad hely',
+  'letszam',
+  'limit',
+  'mar jelentkez',
+  'mar fel',
+  'mar van',
+  'already',
+  'feltetel',
+  'requirement',
+  'utkoz',
+  'conflict',
+  'tartozas',
+  'nem teljesit',
+] as const
+
+/** Logged for diagnosis only; the retry decision does not depend on matching these. */
+const NOT_OPEN_MARKERS = ['idoszak', 'nem kezdodott', 'meg nem', 'not started', 'period'] as const
+
+const TRANSIENT_STATUSES = new Set([408, 425, 429, 502, 503, 504])
+
 const EXAM_TABLE_WAIT_POLL_MS = 300
 const SAVED_TARGET_WAIT_MS = 15_000
 const SAVED_TARGET_POLL_MS = 300
@@ -54,32 +105,21 @@ function resolveCurrentTargetInfo(target: SavedExamTarget): ExamRowInfo | null {
   return null
 }
 
-function getLatestNotificationSummary(): string | null {
-  const candidates = Array.from(document.querySelectorAll('body *'))
-    .map((element) => (element.textContent ?? '').replace(/\s+/g, ' ').trim())
-    .filter(
-      (text) =>
-        text.length > 0 &&
-        text.length < 220 &&
-        /siker|sikertelen|hiba|nem enged[ée]lyezett|vizsgajelentkez/i.test(text),
-    )
-
-  return candidates[0] ?? null
-}
-
 function findSavedExamTargets(prefs: ExamPreferences): SavedExamTarget[] {
   const targets: SavedExamTarget[] = []
+  const seen = new Set<string>()
   const tableSubjectCodes = buildTableSubjectCodeMap()
 
   for (const row of getExamRows()) {
     const subjectCode = getRowSubjectCode(row, tableSubjectCodes)
-    if (!subjectCode) continue
+    if (!subjectCode || seen.has(subjectCode)) continue
 
     const pref = prefs[subjectCode]
     if (!pref) continue
 
     if (parseExamRow(row).date !== pref.date) continue
 
+    seen.add(subjectCode)
     targets.push({ subjectCode, pref })
   }
 
@@ -140,118 +180,6 @@ function hasSessionToken(): boolean {
   return true
 }
 
-function normalizeButtonText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-}
-
-function isConfirmButtonText(text: string): boolean {
-  const normalized = normalizeButtonText(text)
-  return (
-    normalized.includes('megerosit') ||
-    normalized.includes('confirm') ||
-    normalized === 'igen' ||
-    normalized === 'ok'
-  )
-}
-
-function isExamConfirmationDialogText(text: string): boolean {
-  const normalized = normalizeButtonText(text)
-  const mentionsExam = normalized.includes('vizsga') || normalized.includes('exam')
-  const mentionsEnrollment =
-    normalized.includes('jelentkez') ||
-    normalized.includes('felvetel') ||
-    normalized.includes('registration') ||
-    normalized.includes('sign up') ||
-    normalized.includes('enroll')
-
-  return mentionsExam && mentionsEnrollment
-}
-
-function isButtonInteractable(button: HTMLElement): boolean {
-  if (!button.isConnected) return false
-  if (button.hasAttribute('disabled')) return false
-
-  const htmlButton = button as HTMLButtonElement
-  if (typeof htmlButton.disabled === 'boolean' && htmlButton.disabled) return false
-
-  const ariaDisabled = button.getAttribute('aria-disabled')
-  if (ariaDisabled === 'true') return false
-
-  const style = window.getComputedStyle(button)
-  return style.display !== 'none' && style.visibility !== 'hidden' && style.pointerEvents !== 'none'
-}
-
-function findConfirmButtonElement(): HTMLElement | null {
-  const overlays = Array.from(document.querySelectorAll('.cdk-overlay-container'))
-  if (overlays.length === 0) return null
-
-  const buttons = overlays.flatMap((overlay) => Array.from(overlay.querySelectorAll('button')))
-  const btn = buttons.find((button) => {
-    if (!isConfirmButtonText(button.textContent ?? '') || !isButtonInteractable(button)) {
-      return false
-    }
-
-    const dialogText =
-      button.closest('.cdk-overlay-pane, .mat-mdc-dialog-container')?.textContent ??
-      button.parentElement?.textContent ??
-      ''
-
-    return isExamConfirmationDialogText(dialogText)
-  })
-  return (btn as HTMLElement) ?? null
-}
-
-export function waitForConfirmButton(
-  timeoutMs: number = CONFIRM_BUTTON_WAIT_MS,
-  stopWhen?: Promise<unknown>,
-): Promise<HTMLElement | null> {
-  return new Promise((resolve) => {
-    let settled = false
-    let observer: MutationObserver | null = null
-    let pollTimer: ReturnType<typeof setInterval> | null = null
-    let timeoutTimer: ReturnType<typeof setTimeout> | null = null
-
-    function cleanup(): void {
-      observer?.disconnect()
-      if (pollTimer) clearInterval(pollTimer)
-      if (timeoutTimer) clearTimeout(timeoutTimer)
-    }
-
-    function settle(button: HTMLElement | null): void {
-      if (settled) return
-      settled = true
-      cleanup()
-      resolve(button)
-    }
-
-    function check(): void {
-      const button = findConfirmButtonElement()
-      if (button) settle(button)
-    }
-
-    check()
-    if (settled) return
-
-    const observerTarget = document.body ?? document.documentElement
-    if (observerTarget) {
-      observer = new MutationObserver(check)
-      observer.observe(observerTarget, { attributes: true, childList: true, subtree: true })
-    }
-
-    pollTimer = setInterval(check, CONFIRM_BUTTON_POLL_MS)
-    timeoutTimer = setTimeout(() => settle(null), timeoutMs)
-    stopWhen?.then(
-      () => settle(null),
-      () => settle(null),
-    )
-  })
-}
-
 async function submitEnrollmentTarget(target: SavedExamTarget): Promise<EnrollmentAttemptResult> {
   const api = getApi()
   const { subjectCode, pref } = target
@@ -262,7 +190,16 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
       `[exam-enroll-debug] submitEnrollmentTarget: live row not found for ${subjectCode} ${pref.date}`,
     )
     api?.statusPanel.addMessage('warn', `${subjectCode}: saved exam row is not visible.`)
-    return { failed: true, submitted: false, shouldStop: false }
+    // Angular re-renders a row after any sign-up; a missing row is worth a second look.
+    return { outcome: 'retryable', reason: 'row not visible' }
+  }
+
+  if (info.registrationState === 'registered') {
+    api?.logger.info(
+      `[exam-enroll-debug] submitEnrollmentTarget: ${subjectCode} ${pref.date} already registered`,
+    )
+    api?.statusPanel.addMessage('info', `${subjectCode}: already registered for ${pref.date}.`)
+    return { outcome: 'submitted', reason: 'already registered' }
   }
 
   if (!info.felvetelBtn) {
@@ -270,7 +207,7 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
       `[exam-enroll-debug] submitEnrollmentTarget: button not found for ${subjectCode} ${pref.date}`,
     )
     api?.statusPanel.addMessage('warn', `${subjectCode}: enrollment button is missing.`)
-    return { failed: true, submitted: false, shouldStop: false }
+    return { outcome: 'rejected', reason: 'button missing' }
   }
 
   if (!info.felvetelBtn.isConnected) {
@@ -278,7 +215,7 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
       `[exam-enroll-debug] submitEnrollmentTarget: button became detached for ${subjectCode} ${pref.date}`,
     )
     api?.statusPanel.addMessage('warn', `${subjectCode}: enrollment button changed before click.`)
-    return { failed: true, submitted: false, shouldStop: false }
+    return { outcome: 'retryable', reason: 'button detached' }
   }
 
   if (info.felvetelBtn.disabled || info.felvetelBtn.hasAttribute('disabled')) {
@@ -286,7 +223,7 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
       `[exam-enroll-debug] submitEnrollmentTarget: button disabled for ${subjectCode}`,
     )
     api?.statusPanel.addMessage('warn', `${subjectCode}: registration button is disabled.`)
-    return { failed: true, submitted: false, shouldStop: false }
+    return { outcome: 'retryable', reason: 'button disabled' }
   }
 
   const capacityMatch = /(\d+)\s*\/\s*(\d+)/.exec(info.capacity)
@@ -301,7 +238,7 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
         'warn',
         `${subjectCode}: saved exam is full (${current}/${limit}).`,
       )
-      return { failed: true, submitted: false, shouldStop: false }
+      return { outcome: 'rejected', reason: 'full' }
     }
   }
 
@@ -311,6 +248,7 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
   api?.statusPanel.addMessage('info', `Auto-enrolling ${subjectCode}: ${pref.date}...`)
   api?.statusPanel.expand()
 
+  const notificationsBeforeClick = readNotificationState()
   const requestStartedAt = performance.now()
   const requestPromise = waitForRequestComplete(
     'ExamRegistration/SignUpForExam',
@@ -320,58 +258,100 @@ async function submitEnrollmentTarget(target: SavedExamTarget): Promise<Enrollme
 
   info.felvetelBtn.click()
 
-  if (isCurrentEnrollmentRun(api)) {
-    const confirmBtn = await waitForConfirmButton(CONFIRM_BUTTON_WAIT_MS, requestPromise)
-    if (confirmBtn) {
-      api?.logger.info('[exam-enroll-debug] dialog found, confirming')
-      confirmBtn.click()
-    } else {
-      api?.logger.info(
-        '[exam-enroll-debug] no dialog - enrollment submitted directly or confirmation did not appear',
-      )
-    }
-  }
-
-  if (!isCurrentEnrollmentRun(api)) {
-    return { failed: false, submitted: false, shouldStop: true }
-  }
-
   const requestResult = await requestPromise
 
   if (!isCurrentEnrollmentRun(api)) {
-    return { failed: false, submitted: false, shouldStop: true }
+    return { outcome: 'stopped' }
   }
 
   if (!requestResult.completed) {
     api?.logger.warn(
       `[exam-enroll-debug] submitEnrollmentTarget: no server response for ${subjectCode}`,
     )
+    // A lost response may still have registered; the next round re-reads the row
+    // first, and a duplicate sign-up is refused by Neptun as already registered.
     api?.statusPanel.addMessage(
       'warn',
       `${subjectCode}: no server response after clicking Felvétel.`,
     )
-    return { failed: true, submitted: false, shouldStop: false }
+    return { outcome: 'retryable', reason: 'no response' }
   }
 
   if (requestResult.status !== null && requestResult.status >= 400) {
-    const notificationSummary = getLatestNotificationSummary()
+    const classification = await classifyFailedAttempt(
+      requestResult.status,
+      notificationsBeforeClick,
+      api,
+    )
+    if (!isCurrentEnrollmentRun(api)) {
+      return { outcome: 'stopped' }
+    }
     api?.logger.warn(
-      `[exam-enroll-debug] submitEnrollmentTarget: request failed for ${subjectCode} with status=${requestResult.status}`,
+      `[exam-enroll-debug] submitEnrollmentTarget: ${subjectCode} status=${requestResult.status} -> ${classification.outcome}${classification.notOpen ? ' (not open yet)' : ''}`,
     )
     api?.statusPanel.addMessage(
       'warn',
-      notificationSummary
-        ? `${subjectCode}: ${notificationSummary}`
+      classification.text
+        ? `${subjectCode}: ${classification.text}`
         : `${subjectCode}: server returned ${requestResult.status}.`,
     )
-    return { failed: true, submitted: false, shouldStop: false }
+    return {
+      outcome: classification.outcome,
+      reason: classification.text ?? undefined,
+      notOpen: classification.notOpen,
+    }
   }
 
   api?.statusPanel.addMessage('info', `Enrollment submitted for ${subjectCode}: ${pref.date}.`)
-  return { failed: false, submitted: true, shouldStop: false }
+  return { outcome: 'submitted' }
 }
 
-export async function autoEnrollSaved(): Promise<void> {
+interface FailureClassification {
+  outcome: 'rejected' | 'retryable'
+  notOpen: boolean
+  text: string | null
+}
+
+/**
+ * Decide whether a failed sign-up is worth repeating.
+ *
+ * Neptun answers business-rule refusals with 5xx too, so the status alone says
+ * little; the toast it renders afterwards says why. The tray keeps old toasts,
+ * so only markers this attempt *added* count as evidence.
+ */
+async function classifyFailedAttempt(
+  status: number,
+  notificationsBeforeClick: string,
+  apiRef: ReturnType<typeof getApi>,
+): Promise<FailureClassification> {
+  const deadline = Date.now() + EXAM_RUSH_TIMING.notificationSettleMs
+  let current = readNotificationState()
+
+  while (
+    current === notificationsBeforeClick &&
+    Date.now() < deadline &&
+    isCurrentEnrollmentRun(apiRef)
+  ) {
+    await delay(EXAM_RUSH_TIMING.notificationPollMs)
+    current = readNotificationState()
+  }
+
+  const text = newNotificationText(notificationsBeforeClick, current)
+  const notOpen = addedMarker(notificationsBeforeClick, current, NOT_OPEN_MARKERS)
+
+  const definitive = addedMarker(notificationsBeforeClick, current, DEFINITIVE_REJECTION_MARKERS)
+
+  // A transient status or a "not open yet" reason outranks any definitive-looking
+  // word in the same toast. Otherwise an explained refusal that matched nothing
+  // known is, right after opening, more likely the opening race than a
+  // permanent rule — the caller only retries inside a rush window anyway.
+  if (definitive && !notOpen && !TRANSIENT_STATUSES.has(status)) {
+    return { outcome: 'rejected', notOpen, text }
+  }
+  return { outcome: 'retryable', notOpen, text }
+}
+
+export async function autoEnrollSaved(options: AutoEnrollOptions = {}): Promise<void> {
   const api = getApi()
   if (getIsEnrollmentInProgress()) {
     api?.logger.warn('[exam-enroll-debug] autoEnrollSaved: enrollment already in progress')
@@ -430,37 +410,17 @@ export async function autoEnrollSaved(): Promise<void> {
       `Exam Rush: ${targets.length} saved target${targets.length === 1 ? '' : 's'} visible.`,
     )
     // Disarm durably *before* acting, so a reload mid-run cannot start a second rush.
-    await api?.statusPanel.setExamRushMode(false)
-    api?.statusPanel.addMessage('info', 'Exam Rush started and turned itself off.')
-
-    let failedCount = 0
-    let submittedCount = 0
-    let stoppedEarly = false
-    for (const target of targets) {
-      if (!isCurrentEnrollmentRun(api)) {
-        break
-      }
-
-      const result = await submitEnrollmentTarget(target)
-      if (result.submitted) {
-        submittedCount++
-        await delay(250)
-      }
-      if (result.failed) {
-        failedCount++
-        await delay(250)
-      }
-
-      if (result.shouldStop) {
-        stoppedEarly = true
-        break
-      }
+    if (api?.statusPanel.getExamRushMode()) {
+      await api.statusPanel.setExamRushMode(false)
+      api.statusPanel.addMessage('info', 'Exam Rush started and turned itself off.')
     }
 
+    const summary = await runEnrollmentRounds(targets, api, options.retryUntil ?? null)
     if (!isCurrentEnrollmentRun(api)) {
       return
     }
 
+    const { submittedCount, failedCount, stoppedEarly } = summary
     if (submittedCount === 0 && failedCount === 0) {
       api?.statusPanel.addMessage('warn', 'Exam Rush did not submit any visible saved exams.')
       showRetryButton()
@@ -474,6 +434,7 @@ export async function autoEnrollSaved(): Promise<void> {
         'warn',
         `Exam Rush finished: ${submittedCount} submitted, ${failedCount} failed.`,
       )
+      showRetryButton()
     } else {
       api?.statusPanel.addMessage(
         'info',
@@ -485,26 +446,119 @@ export async function autoEnrollSaved(): Promise<void> {
   }
 }
 
+interface RoundsSummary {
+  submittedCount: number
+  failedCount: number
+  stoppedEarly: boolean
+}
+
+/**
+ * Try every target once, then — only while `retryUntil` lasts — try the ones
+ * that failed without a definitive reason again, round by round.
+ *
+ * Rounds rather than per-target loops: while the window is still closed it is
+ * closed for every exam, so one target must not burn the window for the rest.
+ * Each target gets at most `maxAttemptsPerTarget` requests in total.
+ */
+async function runEnrollmentRounds(
+  targets: SavedExamTarget[],
+  apiRef: ReturnType<typeof getApi>,
+  retryUntil: number | null,
+): Promise<RoundsSummary> {
+  const attempts = new Map<SavedExamTarget, number>()
+  let pending = [...targets]
+  let submittedCount = 0
+  let failedCount = 0
+  let round = 0
+
+  while (pending.length > 0) {
+    const retryLater: SavedExamTarget[] = []
+
+    for (const [index, target] of pending.entries()) {
+      if (!isCurrentEnrollmentRun(apiRef)) {
+        return { submittedCount, failedCount, stoppedEarly: true }
+      }
+
+      const result = await submitEnrollmentTarget(target)
+
+      if (result.outcome === 'stopped') {
+        return { submittedCount, failedCount, stoppedEarly: true }
+      }
+
+      if (!result.notOpen) {
+        // "Not open yet" says nothing about this exam, so it does not use up the
+        // exam's own tries; the retry window alone bounds how long that lasts.
+        attempts.set(target, (attempts.get(target) ?? 0) + 1)
+      }
+
+      const mayRetry =
+        result.outcome === 'retryable' &&
+        retryUntil !== null &&
+        Date.now() < retryUntil &&
+        (attempts.get(target) ?? 0) < EXAM_RUSH_TIMING.maxAttemptsPerTarget
+
+      if (result.outcome === 'submitted') {
+        submittedCount++
+      } else if (mayRetry) {
+        retryLater.push(target)
+        if (result.notOpen) {
+          // Closed for one exam means closed for all: carry the rest over untried.
+          const untried = pending.slice(index + 1)
+          retryLater.push(...untried)
+          if (untried.length > 0) {
+            apiRef?.logger.info(
+              `[exam-enroll-debug] not open yet; ${untried.length} target(s) carried over untried`,
+            )
+          }
+          break
+        }
+      } else {
+        failedCount++
+      }
+      await delay(EXAM_RUSH_TIMING.betweenTargetsMs)
+    }
+
+    if (retryLater.length === 0) break
+
+    const delays = EXAM_RUSH_TIMING.retryRoundDelaysMs
+    const wait = delays[Math.min(round, delays.length - 1)]
+    round++
+    if (retryUntil === null || Date.now() + wait >= retryUntil) {
+      failedCount += retryLater.length
+      break
+    }
+
+    apiRef?.logger.info(
+      `[exam-enroll-debug] retry round ${round}: ${retryLater.length} target(s) in ${wait}ms`,
+    )
+    apiRef?.statusPanel.addMessage(
+      'info',
+      `Retrying ${retryLater.length} exam${retryLater.length === 1 ? '' : 's'} in ${(wait / 1000).toFixed(1)}s...`,
+    )
+    await delay(wait)
+    pending = retryLater
+  }
+
+  return { submittedCount, failedCount, stoppedEarly: false }
+}
+
 export function showRetryButton(): void {
   const api = getApi()
   if (!api) return
-  document.querySelector('.npu-exam-retry-btn')?.remove()
+  document.querySelector('.npu-exam-retry')?.remove()
 
-  const retryBtn = document.createElement('button')
-  retryBtn.className = 'npu-exam-retry-btn'
-  retryBtn.style.cssText =
-    'padding: 4px 12px; background: #e65100; color: white; border: none; border-radius: 3px; cursor: pointer; font-size: 11px; font-weight: bold; margin-top: 4px; display: block;'
-  retryBtn.textContent = 'Retry Enrollment'
-  retryBtn.addEventListener('click', () => {
-    retryBtn.remove()
-    autoEnrollSaved().catch((err) => api?.logger.error('retry auto-enroll failed:', err))
-  })
-
-  document.body.appendChild(retryBtn)
-  retryBtn.style.position = 'fixed'
-  retryBtn.style.bottom = '60px'
-  retryBtn.style.right = '20px'
-  retryBtn.style.zIndex = '99998'
+  const host = el('div', { class: 'npu npu-floating npu-exam-retry' })
+  host.appendChild(
+    button('Retry Enrollment', {
+      variant: 'warning',
+      class: 'npu-exam-retry-btn',
+      onClick: () => {
+        host.remove()
+        autoEnrollSaved().catch((err) => api?.logger.error('retry auto-enroll failed:', err))
+      },
+    }),
+  )
+  document.body.appendChild(host)
 }
 
 export async function waitForExamTable(timeoutMs: number): Promise<boolean> {
