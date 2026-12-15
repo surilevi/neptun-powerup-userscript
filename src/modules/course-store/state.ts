@@ -12,7 +12,6 @@ export const STORAGE_KEY = 'courseSelections'
 
 let api: ModuleApi | null = null
 let isEnrolling = false
-let routeUnsub: (() => void) | null = null
 
 export function getApi(): ModuleApi | null {
   return api
@@ -28,12 +27,4 @@ export function getIsEnrolling(): boolean {
 
 export function setIsEnrolling(value: boolean): void {
   isEnrolling = value
-}
-
-export function getRouteUnsub(): (() => void) | null {
-  return routeUnsub
-}
-
-export function setRouteUnsub(value: (() => void) | null): void {
-  routeUnsub = value
 }

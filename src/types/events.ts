@@ -1,18 +1,3 @@
-export interface ApiRequestPayload {
-  url: string
-  method: string
-  headers?: Record<string, string>
-  body?: unknown
-}
-
-export interface ApiResponsePayload {
-  url: string
-  method: string
-  status: number
-  body: unknown
-  headers?: Record<string, string>
-}
-
 export interface TokenAcquiredPayload {
   accessToken: string
   refreshToken: string
@@ -36,8 +21,6 @@ export interface ModuleErrorPayload {
 }
 
 export interface NpuEventMap {
-  'api:request': ApiRequestPayload
-  'api:response': ApiResponsePayload
   'token:acquired': TokenAcquiredPayload
   'token:expiring': TokenExpiringPayload
   'token:expired': Record<string, never>

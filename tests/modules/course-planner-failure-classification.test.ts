@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModuleApi } from '../../src/types/modules'
 import { enrollPlannedCourses } from '../../src/modules/course-store/planner-enroll'
 import { setApi } from '../../src/modules/course-store/state'
+import { createMockApi } from '../helpers/mock-api'
 
 /**
  * Observed on a live Neptun instance with registration closed: every enrollment
@@ -13,39 +14,6 @@ import { setApi } from '../../src/modules/course-store/state'
  * Neptun does not use status codes semantically, so these tests pin that the
  * notification text is what decides whether an attempt is repeated.
  */
-
-function createMockApi(): ModuleApi {
-  return {
-    bus: { emit: vi.fn(), on: vi.fn(() => () => {}), off: vi.fn() },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: vi.fn(async () => undefined),
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
-}
 
 function plannerFixture(): string {
   return `
@@ -95,6 +63,7 @@ describe('enrollment failure classification', () => {
   let api: ModuleApi
 
   beforeEach(() => {
+    vi.useFakeTimers()
     document.body.innerHTML = plannerFixture()
     sessionStorage.setItem('access_token', 'test-token')
     api = createMockApi()
@@ -102,11 +71,18 @@ describe('enrollment failure classification', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     setApi(null)
     sessionStorage.clear()
     document.body.innerHTML = ''
   })
+
+  async function runEnroll() {
+    const promise = enrollPlannedCourses()
+    await vi.advanceTimersByTimeAsync(20_000)
+    return promise
+  }
 
   function wireButtons(status: number, notification: string, clicks: string[]): void {
     const requests: PerformanceResourceTiming[] = []
@@ -134,7 +110,7 @@ describe('enrollment failure classification', () => {
     const clicks: string[] = []
     wireButtons(500, 'Sikertelen Jelenleg nincs tárgyjelentkezési időszak!', clicks)
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     // One click total: the condition is global, so the second subject is never tried.
     expect(clicks).toEqual(['ABC12DE345'])
@@ -146,22 +122,42 @@ describe('enrollment failure classification', () => {
     const clicks: string[] = []
     wireButtons(500, 'Sikertelen: a kurzus létszámkorlátja betelt.', clicks)
 
-    await enrollPlannedCourses()
+    await runEnroll()
 
     // One click per subject, not three.
     expect(clicks).toEqual(['ABC12DE345', 'XYZ98FG765'])
   })
 
-  // Slower than the default budget on purpose: with no notification to read,
-  // each attempt spends the full settle window waiting for one.
+  it('waits for the enrollment failure when an older notification disappears first', async () => {
+    const clicks: string[] = []
+    showNotification('Értesítések: Korábbi üzenet')
+    wireButtons(500, 'Értesítések', clicks)
+
+    let notificationTimer: ReturnType<typeof setTimeout> | undefined
+    document.querySelector('.enroll-first')?.addEventListener('click', () => {
+      notificationTimer = setTimeout(() => {
+        showNotification('Jelenleg nincs tárgyjelentkezési időszak!')
+      }, 150)
+    })
+
+    try {
+      const result = await runEnroll()
+
+      expect(clicks).toEqual(['ABC12DE345'])
+      expect(result.aborted).toBe(true)
+    } finally {
+      clearTimeout(notificationTimer)
+    }
+  })
+
   it('still retries a genuinely transient status with no explanation', async () => {
     const clicks: string[] = []
     wireButtons(503, '', clicks)
 
-    await enrollPlannedCourses()
+    await runEnroll()
 
     expect(clicks.filter((code) => code === 'ABC12DE345')).toHaveLength(3)
-  }, 20_000)
+  })
 
   /**
    * Neptun 2026.2.11 renders result toasts in its own `neptun-push-notifications`
@@ -201,7 +197,7 @@ describe('enrollment failure classification', () => {
       })
     }
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     expect(clicks).toEqual(['ABC12DE345'])
     expect(result.aborted).toBe(true)
@@ -244,7 +240,7 @@ describe('enrollment failure classification', () => {
       })
     }
 
-    const result = await enrollPlannedCourses()
+    const result = await runEnroll()
 
     // The stale marker must not abort the run: both subjects are still tried.
     expect(clicks).toEqual(['ABC12DE345', 'XYZ98FG765'])

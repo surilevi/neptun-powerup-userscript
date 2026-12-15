@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ModuleApi } from '../../src/types/modules'
+import { createMockApi as createBaseMockApi } from '../helpers/mock-api'
 
 const mocks = vi.hoisted(() => ({
   autoSearchSubjects: vi.fn(),
@@ -41,46 +41,7 @@ vi.mock('../../src/modules/course-store/planner', () => ({
 import { courseStoreModule } from '../../src/modules/course-store'
 import { PLANNER_TIMING } from '../../src/modules/course-store/planner-policy'
 
-function createMockApi(): ModuleApi {
-  return {
-    bus: {
-      emit: vi.fn(),
-      on: vi.fn(() => () => {}),
-      off: vi.fn(),
-    },
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: vi.fn(async () => undefined),
-      setForDomain: vi.fn(async () => {}),
-    },
-    logger: {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    },
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => true),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
-}
+const createMockApi = () => createBaseMockApi({ courseRush: true })
 
 function plannerResult(
   overrides: Partial<Awaited<ReturnType<typeof mocks.enrollPlannedCourses>>> = {},

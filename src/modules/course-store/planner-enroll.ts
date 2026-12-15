@@ -13,6 +13,8 @@ import {
   type PlannerSubjectTarget,
 } from './planner'
 import { getApi, getIsEnrolling, setIsEnrolling } from './state'
+import { normalizeText } from '../../utils/text'
+import { addedMarker, readNotificationState } from '../../utils/notifications'
 
 const ENROLLMENT_ENDPOINT = 'SubjectApplication/SubjectSignin'
 
@@ -76,17 +78,8 @@ function courseSelectionMatches(expected: string[], actual: string[]): boolean {
   )
 }
 
-function normalizeDialogText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-}
-
 function isEnrollmentConfirmationDialog(dialog: HTMLElement): boolean {
-  const text = normalizeDialogText(dialog.textContent ?? '')
+  const text = normalizeText(dialog.textContent ?? '')
   const confirmationText =
     text.includes('confirm subject registration') ||
     text.includes('biztosan felveszi') ||
@@ -94,7 +87,7 @@ function isEnrollmentConfirmationDialog(dialog: HTMLElement): boolean {
   if (confirmationText) return true
 
   const buttonLabels = Array.from(dialog.querySelectorAll('button')).map((button) =>
-    normalizeDialogText(button.textContent ?? ''),
+    normalizeText(button.textContent ?? ''),
   )
   const hasAccept = buttonLabels.some((label) => ['igen', 'yes', 'ok'].includes(label))
   const hasReject = buttonLabels.some((label) => ['nem', 'no', 'megse', 'cancel'].includes(label))
@@ -109,36 +102,8 @@ function getVisibleDialogs(): Element[] {
   ).filter((dialog) => isElementAvailable(dialog) && isEnrollmentConfirmationDialog(dialog))
 }
 
-/**
- * Where Neptun renders the toast that explains an enrollment result.
- *
- * 2026.2.11 moved these into its own `neptun-push-notifications` component,
- * which carries no `aria-live` and sits in no overlay pane — so the original
- * Material selectors matched nothing and every failure lost its explanation.
- * Verified live on 2026-08-26: `.cdk-overlay-pane` matched 0 elements while the
- * only `aria-live` hits were empty form-field hints and the CDK announcer.
- * The older selectors stay for portals that have not moved yet.
- */
-const NOTIFICATION_SELECTOR = [
-  'neptun-push-notifications',
-  '.push-notifications-wrapper',
-  '.push-notifications',
-  '.cdk-overlay-pane',
-  '[role="status"]',
-  '[role="alert"]',
-  '[aria-live="polite"]',
-  '[aria-live="assertive"]',
-].join(', ')
-
 function getVisibleNotificationState(): string {
-  const texts = Array.from(document.querySelectorAll<HTMLElement>(NOTIFICATION_SELECTOR))
-    .filter((element) => isElementAvailable(element) && !isEnrollmentConfirmationDialog(element))
-    .map((element) => normalizeDialogText(element.textContent ?? ''))
-    .filter(Boolean)
-
-  // The host element commonly carries the wrapper class too, so the same toast
-  // matches more than once. Deduplicate, or one notification reads as several.
-  return Array.from(new Set(texts)).join('|')
+  return readNotificationState({ exclude: isEnrollmentConfirmationDialog })
 }
 
 const FAILURE_NOTIFICATION_MARKERS = [
@@ -162,74 +127,30 @@ const RUN_FATAL_NOTIFICATION_MARKERS = [
   'lejart a targyjelentkezesi idoszak',
 ] as const
 
-/**
- * Wait briefly for Neptun to render the notification explaining a failure.
- * The request completes before the toast appears, so reading immediately would
- * miss the only part of the response that says *why*.
- */
-async function waitForNewNotification(
-  notificationStateBeforeClick: string,
-  timeoutMs: number = PLANNER_TIMING.notificationSettleMs,
-): Promise<string> {
-  const startedAt = Date.now()
-
-  while (Date.now() - startedAt < timeoutMs) {
-    const current = getVisibleNotificationState()
-    if (current && current !== notificationStateBeforeClick) return current
-    await delay(PLANNER_TIMING.outcomePollIntervalMs)
-  }
-
-  return getVisibleNotificationState()
-}
-
 type FailureClassification = 'run-fatal' | 'rejected' | 'retryable'
 
 /**
- * Classify a failed enrollment request.
- *
- * Neptun does not use status codes semantically — a business-rule rejection and
- * a genuinely overloaded server both surface as 5xx — so the notification text
- * decides, and only a status with no explanation is assumed transient.
+ * The failed request can complete before its notification appears. Give Neptun
+ * time to render the reason, even if an older notification disappears first.
  */
-/**
- * Count how often any marker appears, so two readings can be compared.
- *
- * Neptun 2026.2.11 keeps every result in an "Értesítések" tray that does not
- * auto-dismiss — six messages from an earlier attempt were still present seven
- * minutes later. Asking whether a marker is *present* would therefore let one
- * stale "nincs tárgyjelentkezési időszak" abort a later run in an open period,
- * so what matters is whether this click added one.
- */
-function countMarkerOccurrences(text: string, markers: readonly string[]): number {
-  let total = 0
+async function classifyFailedRequest(
+  status: number,
+  notificationStateBeforeClick: string,
+): Promise<FailureClassification> {
+  const deadline = Date.now() + PLANNER_TIMING.notificationSettleMs
 
-  for (const marker of markers) {
-    if (!marker) continue
-    let index = text.indexOf(marker)
-    while (index !== -1) {
-      total++
-      index = text.indexOf(marker, index + marker.length)
+  while (true) {
+    const current = getVisibleNotificationState()
+    if (addedMarker(notificationStateBeforeClick, current, RUN_FATAL_NOTIFICATION_MARKERS)) {
+      return 'run-fatal'
     }
+    if (addedMarker(notificationStateBeforeClick, current, FAILURE_NOTIFICATION_MARKERS)) {
+      return 'rejected'
+    }
+    if (Date.now() >= deadline) break
+    await delay(PLANNER_TIMING.outcomePollIntervalMs)
   }
 
-  return total
-}
-
-function addedMarker(before: string, after: string, markers: readonly string[]): boolean {
-  return countMarkerOccurrences(after, markers) > countMarkerOccurrences(before, markers)
-}
-
-function classifyFailure(
-  status: number | null,
-  notificationBefore: string,
-  notificationAfter: string,
-): FailureClassification {
-  if (addedMarker(notificationBefore, notificationAfter, RUN_FATAL_NOTIFICATION_MARKERS)) {
-    return 'run-fatal'
-  }
-  if (addedMarker(notificationBefore, notificationAfter, FAILURE_NOTIFICATION_MARKERS)) {
-    return 'rejected'
-  }
   if (status === 429 || status === 502 || status === 503 || status === 504) return 'retryable'
   return 'rejected'
 }
@@ -444,11 +365,9 @@ async function enrollSingleSubject(
     if (outcome.status !== null && outcome.status >= 400) {
       // Neptun explains the refusal in a notification rather than in the status
       // code, so read it before deciding whether another attempt is warranted.
-      const notification = await waitForNewNotification(notificationStateBeforeClick)
-      const classification = classifyFailure(
+      const classification = await classifyFailedRequest(
         outcome.status,
         notificationStateBeforeClick,
-        notification,
       )
       diagnostics.log('target:failure-classified', {
         targetIndex,

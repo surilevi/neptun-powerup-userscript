@@ -1,3 +1,4 @@
+import { getPortalPrefix } from '../../core/rush-navigation'
 import { SESSION_STORAGE_KEYS } from '../../types/neptun-api'
 import { delay } from '../../utils/async'
 import { PLANNER_TIMING } from './planner-policy'
@@ -83,8 +84,7 @@ export function resolveApiBase(): string {
     // fall through to the location-derived base
   }
 
-  const prefix = window.location.pathname.split('/')[1] || 'hallgatoi'
-  return `${window.location.origin}/${prefix}/api/`
+  return `${window.location.origin}/${getPortalPrefix()}/api/`
 }
 
 /**

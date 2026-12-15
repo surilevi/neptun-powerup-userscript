@@ -8,44 +8,14 @@ import {
   parseNeptunVersionText,
   versionWatchModule,
 } from '../../src/modules/version-watch'
+import { createMockApi as createBaseMockApi } from '../helpers/mock-api'
 
 function createMockApi(initialState?: unknown): ModuleApi {
-  let state = initialState
-
-  return {
+  return createBaseMockApi({
     bus: createEventBus(),
-    storage: {
-      get: vi.fn(async () => undefined),
-      set: vi.fn(async () => {}),
-      remove: vi.fn(async () => {}),
-      getForDomain: vi.fn(
-        async (_key: string) => state,
-      ) as unknown as ModuleApi['storage']['getForDomain'],
-      setForDomain: vi.fn(async (_key: string, value: unknown) => {
-        state = value
-      }) as unknown as ModuleApi['storage']['setForDomain'],
-    },
     logger: createLogger('version-watch'),
-    statusPanel: {
-      setSessionStatus: vi.fn(),
-      addMessage: vi.fn(),
-      setVersionWarning: vi.fn(),
-      setModuleContent: vi.fn(),
-      setModuleContentElement: vi.fn(),
-      expand: vi.fn(),
-      collapse: vi.fn(),
-      toggle: vi.fn(),
-      isExpanded: vi.fn(() => false),
-      getCourseRushMode: vi.fn(() => false),
-      setCourseRushMode: vi.fn(),
-      getExamRushMode: vi.fn(() => false),
-      setExamRushMode: vi.fn(),
-      getThemeSettings: vi.fn(() => ({ enabled: false, color: 'pink' })),
-      setThemeSettings: vi.fn(),
-      onThemeSettingsChange: vi.fn(() => () => {}),
-      dispose: vi.fn(),
-    },
-  }
+    domainStorage: initialState === undefined ? {} : { versionWatch: initialState },
+  })
 }
 
 describe('version-watch module', () => {

@@ -24,7 +24,6 @@ export function createModuleRegistry(
     setSessionStatus: () => {},
     addMessage: () => {},
     setVersionWarning: () => {},
-    setModuleContent: () => {},
     setModuleContentElement: () => {},
     expand: () => {},
     collapse: () => {},
@@ -35,7 +34,6 @@ export function createModuleRegistry(
     getExamRushMode: () => false,
     setExamRushMode: () => Promise.resolve(),
     getThemeSettings: () => ({ enabled: false, color: 'pink' }),
-    setThemeSettings: () => {},
     onThemeSettingsChange: () => () => {},
     dispose: () => {},
   }

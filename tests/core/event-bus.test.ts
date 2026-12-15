@@ -83,9 +83,9 @@ describe('EventBus', () => {
     const bus = createEventBus()
     const handler = vi.fn()
 
-    bus.on('api:*', handler)
-    bus.emit('api:request', { url: '/test', method: 'GET' })
-    bus.emit('api:response', { url: '/test', method: 'GET', status: 200, body: {} })
+    bus.on('token:*', handler)
+    bus.emit('token:expiring', { expiresAt: 1000, remainingMs: 500 })
+    bus.emit('token:expired', {})
 
     expect(handler).toHaveBeenCalledTimes(2)
   })
@@ -94,7 +94,7 @@ describe('EventBus', () => {
     const bus = createEventBus()
     const handler = vi.fn()
 
-    bus.on('api:*', handler)
+    bus.on('page:*', handler)
     bus.emit('token:expired', {})
 
     expect(handler).not.toHaveBeenCalled()
