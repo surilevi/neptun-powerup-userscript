@@ -441,6 +441,15 @@ mat-expansion-panel {
 	function normalizeText$1(text) {
 		return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 	}
+	function readSpacedText(root) {
+		const parts = [];
+		const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const text = node.textContent?.trim();
+			if (text) parts.push(text);
+		}
+		return parts.join(" ");
+	}
 	function pad2(value) {
 		return value < 10 ? `0${value}` : `${value}`;
 	}
@@ -2216,7 +2225,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 	}
 	function extractSubjectCode(panel) {
 		const api = getApi$1();
-		const headerText = panel.querySelector("mat-expansion-panel-header")?.textContent ?? panel.querySelector(".mat-expansion-panel-header")?.textContent ?? panel.textContent ?? "";
+		const headerText = readSpacedText(panel.querySelector("mat-expansion-panel-header") ?? panel.querySelector(".mat-expansion-panel-header") ?? panel);
 		const code = extractSubjectCodeFromText(headerText);
 		if (!code) api?.logger.info(`[dom-debug] extractSubjectCode: no code found, header starts with "${headerText.substring(0, 50)}"`);
 		return code;
@@ -2816,7 +2825,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 		while (current) {
 			if (current.hidden || current.hasAttribute("hidden") || current.hasAttribute("inert") || current.getAttribute("aria-hidden") === "true" || current.getAttribute("aria-disabled") === "true") return false;
 			const style = window.getComputedStyle(current);
-			if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.pointerEvents === "none") return false;
+			if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || current === element && style.pointerEvents === "none") return false;
 			current = current.parentElement;
 		}
 		return true;
@@ -3650,7 +3659,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 		}
 		return "timeout";
 	}
-	async function confirmEnrollment(subjectCode, apiUsable, notificationStateBeforeClick, diagnostics) {
+	async function confirmEnrollment(subjectCode, apiUsable, notificationStateBeforeClick, diagnostics, knownToApi) {
 		if (apiUsable) {
 			await delay(PLANNER_TIMING.apiConfirmationDelayMs);
 			const refreshed = await fetchPlannedSubjects().catch(() => null);
@@ -3660,7 +3669,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 					found: match !== void 0,
 					isRegistered: match?.isRegistered ?? null
 				});
-				if (!match) return "registered";
+				if (!match) return knownToApi ? "registered" : "unknown";
 				return match.isRegistered ? "registered" : "rejected";
 			}
 			diagnostics.log("confirm:api-unavailable", { failure: refreshed?.failure ?? "error" });
@@ -3676,13 +3685,13 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 		if (!liveTarget || !liveTarget.available || !liveTarget.enrollmentButton || !courseSelectionMatches(target.courseCodes, liveTarget.courseCodes)) return null;
 		return liveTarget;
 	}
-	async function enrollSingleSubject(target, apiUsable, diagnostics, targetIndex) {
+	async function enrollSingleSubject(target, apiUsable, diagnostics, targetIndex, knownToApi) {
 		let lastError = `${target.subjectCode}: enrollment did not complete`;
 		for (let attempt = 1; attempt <= PLANNER_TIMING.enrollmentMaxAttempts; attempt++) {
 			const liveTarget = validateTarget(target);
 			if (!liveTarget?.enrollmentButton) {
 				if (attempt > 1) {
-					if (await confirmEnrollment(target.subjectCode, apiUsable, "", diagnostics) === "registered") return {
+					if (await confirmEnrollment(target.subjectCode, apiUsable, "", diagnostics, knownToApi) === "registered") return {
 						outcome: "enrolled",
 						error: null
 					};
@@ -3717,7 +3726,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 				error: `${target.subjectCode}: Neptun registration confirmation popup is enabled`
 			};
 			if (outcome.type === "timeout") {
-				const confirmation = await confirmEnrollment(target.subjectCode, apiUsable, notificationStateBeforeClick, diagnostics);
+				const confirmation = await confirmEnrollment(target.subjectCode, apiUsable, notificationStateBeforeClick, diagnostics, knownToApi);
 				if (confirmation === "registered") return {
 					outcome: "enrolled",
 					error: null
@@ -3754,7 +3763,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 				}
 				continue;
 			}
-			const confirmation = await confirmEnrollment(target.subjectCode, apiUsable, notificationStateBeforeClick, diagnostics);
+			const confirmation = await confirmEnrollment(target.subjectCode, apiUsable, notificationStateBeforeClick, diagnostics, knownToApi);
 			if (confirmation === "registered") return {
 				outcome: "enrolled",
 				error: null
@@ -3789,6 +3798,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 			operation: "enroll"
 		});
 		const apiUsable = snapshot.plannedFromApi !== null;
+		const apiCodes = new Set((snapshot.plannedFromApi ?? []).map((subject) => subject.code));
 		const registeredCodes = new Set((snapshot.plannedFromApi ?? []).filter((subject) => subject.isRegistered).map((subject) => subject.code));
 		const eligibleTargets = snapshot.subjects.filter((subject) => subject.available && subject.enrollmentButton && !registeredCodes.has(subject.subjectCode));
 		const result = {
@@ -3852,7 +3862,7 @@ tr.npu-row-highlight { background-color: rgba(0, 122, 255, 0.06) !important; box
 			}
 			result.attempted++;
 			api?.statusPanel.addMessage("info", `Enrolling ${target.subjectCode}... (${result.attempted}/${eligibleTargets.length})`);
-			const attemptResult = await enrollSingleSubject(target, apiUsable, diagnostics, targetIndex);
+			const attemptResult = await enrollSingleSubject(target, apiUsable, diagnostics, targetIndex, apiCodes.has(target.subjectCode));
 			if (attemptResult.error) result.errors.push(attemptResult.error);
 			if (attemptResult.outcome === "enrolled") {
 				result.enrolled++;

@@ -30,3 +30,9 @@ Build: `Verzió: 2026.2.20 (2026. 11. 04. 12:50:15)`, BME student portal.
 
 - Neptun's static files and its API are served with clocks about 1 s apart.
 - Successive estimates from the API's `Date` header drift by ~0.5 s within seconds, so it is no sub-second reference. Timed Exam Rush therefore only corrects a local clock that is at least 2 s off and relies on its retry window for the rest.
+
+## Neptun 2026.3.6 (built 2026-12-09, checked live 2026-12-15)
+
+- Exam registration page: unchanged for NPU (rows, subject codes, `Leadás`, notification tray). Adds a "Vizsganaptár" button.
+- Course planner header: the subject code sits in its own `<span>`, followed by a planner count badge. `textContent` glues them (`BMEVIHVAS00` + `1` → `BMEVIHVAS001`); read header text with node boundaries (`readSpacedText`).
+- Neptun's course-registration confirmation popup ("Tárgyfelvétel megerősítése", Mégse / Megerősítés) is a `[role="dialog"]` inside `.cdk-overlay-container` and `.cdk-global-overlay-wrapper`, both `pointer-events: none`; the dialog itself is `auto`. Visibility checks must not judge `pointer-events` on ancestors.
